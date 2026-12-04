@@ -351,8 +351,9 @@ async function withoutPosse(fresh, blueMaps) {
   // Enabled, without-posse still unset: the sign-in works, and nothing is shown.
   let said = await reloadWith(unset)
   check('enabled with without-posse unset, BlueMapAuth serves and warns that nothing is chosen', /Serving the map/.test(said) && /Without Posse: not set/.test(said))
-  const adult = await openMap(ADULT, 'Adult')
-  const kid = await openMap(KID, 'Kid')
+  // A reload restarts the map server, which ends its sessions, so each step signs in again.
+  let adult = await openMap(ADULT, 'Adult'), kid = await openMap(KID, 'Kid')
+  const signIn = async () => { adult = await openMap(ADULT, 'Adult'); kid = await openMap(KID, 'Kid') }
   check('the hand-off works', adult.status === 204 && kid.status === 204, adult.status + ' ' + kid.status)
   let maps = mapsIn((await adult.map.req('/settings.json')).body)
   check('but an adult in game with both worlds\' permission gets no maps', Array.isArray(maps) && maps.length === 0, JSON.stringify(maps))
@@ -360,6 +361,7 @@ async function withoutPosse(fresh, blueMaps) {
 
   // self, auto, no Multiverse-Core: every map, only themselves.
   said = await reloadWith(choose('self', 'auto'))
+  await signIn()
   check('opted in to self and auto, BlueMapAuth says what that means', /Without Posse: each viewer sees only themselves, and maps follow world-permission while Multiverse is installed/.test(said))
   maps = mapsIn((await kid.map.req('/settings.json')).body)
   check('without Multiverse-Core, auto skips the world check: the away kid gets every map', maps?.length === blueMaps.length, JSON.stringify(maps))
@@ -378,6 +380,7 @@ async function withoutPosse(fresh, blueMaps) {
   const mv = path.join(dir, 'plugins/Multiverse-Core')
   mkdirSync(mv)
   await reloadWith(choose('self', 'auto'))
+  await signIn()
   maps = mapsIn((await kid.map.req('/settings.json')).body)
   check('with Multiverse-Core installed, auto follows world-permission: the away kid (via LuckPerms) gets only the overworld', maps?.length === 1 && maps[0] === over, JSON.stringify(maps))
   check('and the End\'s map is a 404 for the kid', end && (await kid.map.req(`/maps/${end}/settings.json`)).status === 404)
@@ -389,11 +392,13 @@ async function withoutPosse(fresh, blueMaps) {
 
   // permission: always follows world-permission, Multiverse or not.
   await reloadWith(choose('self', 'permission'))
+  await signIn()
   maps = mapsIn((await kid.map.req('/settings.json')).body)
   check('worlds: permission follows world-permission without Multiverse-Core too', maps?.length === 1 && maps[0] === over, JSON.stringify(maps))
 
   // everyone: the admin's choice for an adults-only server.
   await reloadWith(choose('everyone', 'everyone'))
+  await signIn()
   seen = await seenBy(kid.map, over)
   check('players: everyone, so the away kid sees every player on the map', [MUM, ADULT, GUEST].every(u => seen?.includes(u)), JSON.stringify(seen))
   maps = mapsIn((await kid.map.req('/settings.json')).body)
