@@ -5,6 +5,22 @@ Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". 
 
 
 
+## 2026-12-04: without Posse, and optional plugins (0.4.0, K907)
+
+The owner's direction of 2026-12-04: obey Posse when it's installed, follow `without-posse` when it isn't. All rows are kids' safety or fail-closed promises.
+
+| Promise | Covered by |
+| --- | --- |
+| A fresh install with no Posse serves nothing, and status says how to turn the map on and how to choose who sees what | unit `SetupTest.theShippedConfigIsOffAndOnlyNeedsItsAddress` (shipped `without-posse` unset); bot no-Posse mode, fresh install (config byte-for-byte as shipped, port not serving, status lines) |
+| Without Posse and with `without-posse` unset (or half set), no maps and nobody but the viewer, Multiverse or not | unit `WorldRuleAndPosseStateTest.withoutPosseNothingIsShownUntilBothPartsAreSet`; bot no-Posse mode (an operator in game gets no maps), missing mode |
+| `self` shows only the viewer; `everyone` shows every player on the map | unit `playersSelfShowsOnlyTheViewerAndEveryoneShowsAll`; bot no-Posse mode |
+| `auto` follows `world-permission` with Multiverse-Core installed and skips it without; `permission` always checks; `everyone` never does | unit `autoWithMultiverseFollowsTheWorldPermission`, `autoWithoutMultiverseSkipsTheWorldCheck`, `permissionAlwaysChecksAndEveryoneNeverDoes`; bot no-Posse mode (Multiverse-Core as a plugins folder, then removed) |
+| A `without-posse` value it doesn't know stops the map and is never guessed | unit `SetupTest.aWithoutPosseValueItDoesntKnowStopsTheMapAndIsNeverGuessed`; bot no-Posse mode |
+| With Posse installed, `without-posse` is ignored; a Posse that's too old, paused, stopped, installed but not loaded, or erroring means no maps whatever `without-posse` says | unit `withPosseWithoutPosseSettingsAreIgnored`, `anInstalledPosseThatCantAnswerMeansNoMapsWhateverWithoutPosseSays`, `posseStatesInOrder`, `unknownPermissionsOrAFailureMeanNoMap`; bot old Posse mode, section 7 (paused) |
+| Every plugin looked up is declared optional and loads first, so Posse is never missed | unit `OptionalPluginsTest`; bot normal run (Posse's jar sorts after BlueMapAuth's) and old Posse run (sorts before), each checking Posse is enabled first |
+
+Gaps skipped: the real Multiverse-Core jar isn't in the bot run; Multiverse-Core is stood in for by its plugins folder, which the code counts as installed, and the loaded case is the same check through `getPlugin`. Posse installed but failing to load is unit-tested (`posseStatesInOrder`), not run on a server.
+
 ## 2026-12-04: the web map behind circles (0.4.0, K907)
 
 All rows are kids' safety or fail-closed promises.
@@ -19,7 +35,8 @@ All rows are kids' safety or fail-closed promises.
 | BlueMap listening anywhere but this machine, an unreadable config, or anything answering on another address stops the map, and status says how to fix it without naming an address | unit `BlueMapBindTest` (11 tests), `MapServerTest.aClosedMapAnswers503ToEverythingAndNeverAsksBlueMap`; bot section 6 (config set to every address, written but never loaded into BlueMap, then put back) |
 
 Gaps skipped: the network probe finding a real listener on another address has no bot check, since the test never opens BlueMap to the network; the unit test feeds made-up addresses and a stand-in probe, and checks the real probe against a loopback listener. The 30-second check closing a running map is unit-tested through `MapServer.close`, not on a server. Router and tunnel forwarding can't be seen from the machine.
- (0.2.3)
+
+## 2026-11-24: 0.2.2 check leftovers (0.2.3)
 
 - Promises: a missing foreign flag counts as foreign; a working link signs in even when the site-wide limit is full.
 - Covered: `MapServerTest.aPlayerEntryWithNoForeignFlagIsLeftOut`, `aWorkingLinkStillSignsInWhenJunkTriesHaveFilledTheSiteWideLimit`; `RateLimiterTest.failedTriesFillTheSiteWideBudget` rewritten for the new rule.

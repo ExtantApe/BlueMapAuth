@@ -1,13 +1,16 @@
 package com.extantape.bluemapauth.access;
 
 /**
- * What Posse lets the map do, for {@code /bluemapauth status} (K907). Every state but {@link #READY} keeps the map shut
- * in some way, and its line says how and what to do.
+ * Posse's state, for the map and for {@code /bluemapauth status} (K907). Without Posse, {@code without-posse} in
+ * config.yml decides. With Posse installed, only {@link #NO_CIRCLES} and {@link #READY} allow maps: a Posse that's
+ * installed but can't answer keeps the map shut.
  */
 public enum PosseState {
-    MISSING("missing, so no maps are listed and each viewer sees only themselves. Install Posse 0.13.0 or newer."),
+    ABSENT("not installed, so without-posse in config.yml decides what the map shows."),
+    NOT_RUNNING("installed but not running, so no maps are listed and each viewer sees only themselves. "
+            + "If you removed Posse on purpose, delete the plugins/Posse folder too, then run /bluemapauth reload."),
     TOO_OLD("too old for the map (it needs 0.13.0 or newer), so no maps are listed and each viewer sees only themselves. Update Posse."),
-    PAUSED("paused or not running, so no maps are listed and each viewer sees only themselves. See /posse status."),
+    PAUSED("paused, so no maps are listed and each viewer sees only themselves. See /posse status."),
     NO_CIRCLES("found, with no circles set up, so each viewer sees only themselves. Maps still follow world access and home worlds."),
     READY("found, with circles set up. Viewers see only players who share a circle with them.");
 
@@ -22,19 +25,22 @@ public enum PosseState {
         return line;
     }
 
-    /** Whether maps may be listed at all: Posse is new enough and running. */
+    /** With Posse installed, whether maps may be listed: it's new enough and running. */
     public boolean mapsAllowed() {
         return this == NO_CIRCLES || this == READY;
     }
 
     /**
-     * @param installed   whether a plugin called Posse is installed and enabled
-     * @param newEnough   whether it has {@code mayBeIn} (0.13.0 or newer)
-     * @param paused      whether it says it's paused, or couldn't say
+     * @param loaded       whether a plugin called Posse is loaded
+     * @param folderThere  whether plugins/Posse exists, so Posse was installed even if it didn't load
+     * @param enabled      whether that plugin is enabled
+     * @param newEnough    whether it has {@code mayBeIn} (0.13.0 or newer)
+     * @param paused       whether it says it's paused, or couldn't say
      * @param circlesSetUp what its {@code circlesSetUp()} answered
      */
-    public static PosseState of(boolean installed, boolean newEnough, boolean paused, boolean circlesSetUp) {
-        if (!installed) return MISSING;
+    public static PosseState of(boolean loaded, boolean folderThere, boolean enabled, boolean newEnough, boolean paused, boolean circlesSetUp) {
+        if (!loaded) return folderThere ? NOT_RUNNING : ABSENT;
+        if (!enabled) return NOT_RUNNING;
         if (!newEnough) return TOO_OLD;
         if (paused) return PAUSED;
         return circlesSetUp ? READY : NO_CIRCLES;

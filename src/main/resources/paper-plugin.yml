@@ -4,7 +4,8 @@ main: com.extantape.bluemapauth.BlueMapAuthPlugin
 api-version: '26.1'
 description: BlueMap's web map behind a sign-in, showing each player only the worlds and players they may see.
 website: https://github.com/ExtantApe/BlueMapAuth
-# Every one of these is optional. Without one, the part that needs it fails closed (docs/design.md).
+# Every one of these is optional, and each loads before BlueMapAuth so it's never missed. Without one, the part that
+# needs it fails closed, or follows without-posse in config.yml for Posse (README, Optional plugins).
 dependencies:
   server:
     BlueMap:
@@ -20,6 +21,10 @@ dependencies:
       required: false
       join-classpath: false
     Posse:
+      load: BEFORE
+      required: false
+      join-classpath: false
+    Multiverse-Core:
       load: BEFORE
       required: false
       join-classpath: false

@@ -5,6 +5,8 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -23,9 +25,11 @@ import java.util.logging.Logger;
  * <ul>
  *   <li>no WelcomeWagon: nobody can sign in, and every map session ends at its next check;</li>
  *   <li>no BlueMap: no maps;</li>
- *   <li>a viewer who isn't in game, and no LuckPerms: no maps, and only themselves;</li>
- *   <li>no Posse, a Posse older than 0.13.0, or a paused one: no maps, and only themselves (K907);</li>
- *   <li>Posse with no circles: only themselves.</li>
+ *   <li>a viewer who isn't in game, and no LuckPerms: no maps that need a permission, and only themselves;</li>
+ *   <li>Posse installed (loaded, or its folder there) but not running, older than 0.13.0 or paused: no maps, and only
+ *       themselves (K907);</li>
+ *   <li>Posse with no circles: only themselves;</li>
+ *   <li>no Posse at all: without-posse in config.yml decides, and while it's unset there are no maps (owner, 2026-12-04).</li>
  * </ul>
  */
 public final class LiveAccess implements Access {
@@ -35,6 +39,8 @@ public final class LiveAccess implements Access {
     private static final Class<?>[] IN_SHARED_CIRCLE = {Player.class, Player.class};
 
     private final String worldPermission;
+    private final WithoutPosse withoutPosse;
+    private final Path pluginsFolder;
     private final Logger log;
     private final LongSupplier clock;
     private volatile Map<String, String> mapWorlds = Map.of();
@@ -42,8 +48,11 @@ public final class LiveAccess implements Access {
     private record Cached(Predicate<String> has, long at) {}
     private final Map<UUID, Cached> offline = new ConcurrentHashMap<>();
 
-    public LiveAccess(String worldPermission, Logger log, LongSupplier clockMillis) {
+    /** @param pluginsFolder the server's plugins folder, to tell an installed plugin that didn't load from one that isn't there */
+    public LiveAccess(String worldPermission, WithoutPosse withoutPosse, Path pluginsFolder, Logger log, LongSupplier clockMillis) {
         this.worldPermission = worldPermission;
+        this.withoutPosse = withoutPosse == null ? WithoutPosse.UNSET : withoutPosse;
+        this.pluginsFolder = pluginsFolder;
         this.log = log;
         this.clock = clockMillis;
     }
@@ -110,7 +119,8 @@ public final class LiveAccess implements Access {
     /** What Posse lets the map do right now. Safe from any thread. */
     public PosseState posseState() {
         Plugin p = Bukkit.getPluginManager().getPlugin("Posse");
-        if (p == null || !p.isEnabled()) return PosseState.MISSING;
+        if (p == null) return PosseState.of(false, folderThere("Posse"), false, false, true, false);
+        if (!p.isEnabled()) return PosseState.NOT_RUNNING;
         boolean newEnough;
         try {
             p.getClass().getMethod("mayBeIn", MAY_BE_IN);
@@ -120,7 +130,25 @@ public final class LiveAccess implements Access {
         }
         Object paused = call("Posse", "paused", new Class<?>[0]);
         Object circles = call("Posse", "circlesSetUp", new Class<?>[0]);
-        return PosseState.of(true, newEnough, !Boolean.FALSE.equals(paused), Boolean.TRUE.equals(circles));
+        return PosseState.of(true, true, true, newEnough, !Boolean.FALSE.equals(paused), Boolean.TRUE.equals(circles));
+    }
+
+    /** Who decides the map right now. Safe from any thread. */
+    public Mode mode() {
+        boolean multiverse = Bukkit.getPluginManager().getPlugin("Multiverse-Core") != null || folderThere("Multiverse-Core");
+        return new Mode(posseState(), withoutPosse, multiverse);
+    }
+
+    public WithoutPosse withoutPosse() { return withoutPosse; }
+
+    /** An unreadable folder counts as there, so a plugin that may be installed is never taken as absent. */
+    private boolean folderThere(String plugin) {
+        if (pluginsFolder == null) return true;
+        try {
+            return Files.exists(pluginsFolder.resolve(plugin)) || !Files.isDirectory(pluginsFolder);
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     /** Whether the player list is being kept up to date: false when the last snapshot is missing or stale. */
@@ -157,14 +185,19 @@ public final class LiveAccess implements Access {
      */
     @Override
     public boolean mayEnter(UUID viewer, String world) {
+        Mode mode = mode();
+        if (!mode.mapsAllowed()) return false;
         Player p = Bukkit.getPlayer(viewer);
-        Predicate<String> has = p != null ? p::hasPermission : offlinePermissions(viewer);
-        return WorldRule.maySee(has, worldPermission, world,
+        Predicate<String> has = p != null ? p::hasPermission
+                : (mode.checkWorldPermission() || mode.askPosse()) ? offlinePermissions(viewer) : null;
+        return WorldRule.maySee(mode, has, worldPermission, world,
                 (perms, w) -> Boolean.TRUE.equals(call("Posse", "mayBeIn", MAY_BE_IN, perms, w)));
     }
 
     @Override
     public Set<UUID> visible(UUID viewer, Set<UUID> players) {
+        Mode mode = mode();
+        if (mode.posse() == PosseState.ABSENT) return WorldRule.withoutPosse(mode, viewer, players);
         Snapshot<Player> s = snapshot;
         long now = clock.getAsLong();
         if (s == null) s = Snapshot.nobody(now);

@@ -24,6 +24,19 @@ trusted-proxies:
 # {world} becomes the world's name. Multiverse uses multiverse.access.{world}.
 world-permission: "multiverse.access.{world}"
 
+# Who sees what when Posse isn't installed. With Posse installed, Posse decides and this is ignored.
+# Both are empty to start, and while either is empty no maps are listed. Choose them before you open the map.
+without-posse:
+  # Which players each viewer sees on the map:
+  #   self      only themselves (the safest choice)
+  #   everyone  every player BlueMap shows on that map
+  players: ""
+  # Which worlds' maps each viewer gets:
+  #   auto        follow world-permission while Multiverse-Core is installed, and list every map while it isn't
+  #   permission  always follow world-permission
+  #   everyone    list every map
+  worlds: ""
+
 # Sign-in tries.
 rate-limits:
   # Tries one visitor gets in 10 minutes. 1 to 20.

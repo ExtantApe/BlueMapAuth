@@ -1,5 +1,6 @@
 package com.extantape.bluemapauth;
 
+import com.extantape.bluemapauth.access.WithoutPosse;
 import com.extantape.bluemapauth.web.MapServer;
 import org.bukkit.configuration.ConfigurationSection;
 
@@ -14,7 +15,7 @@ import java.util.regex.Pattern;
  * here could put the map in front of strangers, so there's no "mostly right".
  */
 public final class Setup {
-    public record Result(boolean enabled, MapServer.Settings settings, String worldPermission, List<String> problems) {
+    public record Result(boolean enabled, MapServer.Settings settings, String worldPermission, WithoutPosse withoutPosse, List<String> problems) {
         public boolean ok() { return enabled && problems.isEmpty(); }
     }
 
@@ -60,6 +61,25 @@ public final class Setup {
         String worldPermission = c.getString("world-permission", "multiverse.access.{world}").strip();
         if (!worldPermission.matches("[a-z0-9_.-]*\\{world}[a-z0-9_.-]*")) problems.add("world-permission must be a permission with {world} in it, such as multiverse.access.{world}.");
 
+        // Unset by default: without Posse, nothing is shown until the admin chooses (K907, owner 2026-12-04).
+        WithoutPosse.Players players = null;
+        String who = c.getString("without-posse.players", "").strip().toLowerCase(java.util.Locale.ROOT);
+        switch (who) {
+            case "" -> {}
+            case "self" -> players = WithoutPosse.Players.SELF;
+            case "everyone" -> players = WithoutPosse.Players.EVERYONE;
+            default -> problems.add("without-posse.players is \"" + who + "\". Use self, everyone, or \"\" to leave it unset.");
+        }
+        WithoutPosse.Worlds worlds = null;
+        String where = c.getString("without-posse.worlds", "").strip().toLowerCase(java.util.Locale.ROOT);
+        switch (where) {
+            case "" -> {}
+            case "auto" -> worlds = WithoutPosse.Worlds.AUTO;
+            case "permission" -> worlds = WithoutPosse.Worlds.PERMISSION;
+            case "everyone" -> worlds = WithoutPosse.Worlds.EVERYONE;
+            default -> problems.add("without-posse.worlds is \"" + where + "\". Use auto, permission, everyone, or \"\" to leave it unset.");
+        }
+
         int perIp = c.getInt("rate-limits.per-ip-per-10-minutes", 10), site = c.getInt("rate-limits.site-wide-per-minute", 30);
         if (perIp < 1 || perIp > 20) problems.add("rate-limits.per-ip-per-10-minutes must be 1 to 20.");
         if (site < 1 || site > 60) problems.add("rate-limits.site-wide-per-minute must be 1 to 60.");
@@ -67,7 +87,7 @@ public final class Setup {
         URI pubUri = HTTPS_HOST.matcher(pub).matches() ? URI.create(strip(pub)) : URI.create("https://invalid.example");
         URI blueUri = LOCAL_HTTP.matcher(blue).matches() ? URI.create(strip(blue)) : URI.create("http://127.0.0.1:1");
         return new Result(enabled, new MapServer.Settings(bind, port, pubUri, blueUri, strip(signIn), List.copyOf(proxies), perIp, site),
-                worldPermission, List.copyOf(problems));
+                worldPermission, new WithoutPosse(players, worlds), List.copyOf(problems));
     }
 
     private static String strip(String url) { return url.endsWith("/") ? url.substring(0, url.length() - 1) : url; }

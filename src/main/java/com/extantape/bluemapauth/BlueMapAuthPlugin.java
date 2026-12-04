@@ -2,6 +2,7 @@ package com.extantape.bluemapauth;
 
 import com.extantape.bluemapauth.access.LiveAccess;
 import com.extantape.bluemapauth.access.PosseState;
+import com.extantape.bluemapauth.access.WithoutPosse;
 import com.extantape.bluemapauth.web.MapServer;
 import io.papermc.paper.command.brigadier.BasicCommand;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
@@ -26,6 +27,7 @@ public final class BlueMapAuthPlugin extends JavaPlugin {
     private LiveAccess access;
     private BukkitTask refresh, snapshots, bindCheck;
     private volatile List<String> problems = List.of();
+    private volatile boolean enabled;
 
     @Override
     public void onEnable() {
@@ -50,6 +52,7 @@ public final class BlueMapAuthPlugin extends JavaPlugin {
         reloadConfig();
         Setup.Result r = Setup.read(getConfig());
         problems = r.problems();
+        enabled = r.enabled();
         if (!r.enabled()) { getLogger().info("BlueMapAuth is off (enabled: false), so the map isn't served."); return; }
         if (!r.ok()) {
             for (String p : r.problems()) getLogger().severe(p);
@@ -63,7 +66,7 @@ public final class BlueMapAuthPlugin extends JavaPlugin {
             for (String p : unsafe) getLogger().severe(p);
             return;
         }
-        access = new LiveAccess(r.worldPermission(), getLogger(), System::currentTimeMillis);
+        access = new LiveAccess(r.worldPermission(), r.withoutPosse(), getDataFolder().toPath().getParent(), getLogger(), System::currentTimeMillis);
         access.refreshMaps();
         access.takeSnapshot();
         refresh = getServer().getScheduler().runTaskTimer(this, access::refreshMaps, 20L * 30, 20L * 30);
@@ -79,7 +82,10 @@ public final class BlueMapAuthPlugin extends JavaPlugin {
             return;
         }
         PosseState posse = access.posseState();
-        if (posse != PosseState.READY) getLogger().warning("Posse: " + posse.line());
+        if (posse == PosseState.ABSENT) {
+            if (r.withoutPosse().chosen()) getLogger().info("Posse isn't installed. Without Posse: " + r.withoutPosse().describe());
+            else getLogger().warning("Posse isn't installed. Without Posse: " + r.withoutPosse().describe());
+        } else if (posse != PosseState.READY) getLogger().warning("Posse: " + posse.line());
         // Checked again every 30 seconds, off the server thread. If it fails, the map shuts until a reload.
         MapServer serving = server;
         int bluePort = r.settings().blueMap().getPort();
@@ -129,14 +135,23 @@ public final class BlueMapAuthPlugin extends JavaPlugin {
                 } else {
                     to.sendMessage(Component.text("Not serving the map.", NamedTextColor.YELLOW));
                     if (shut != null) to.sendMessage(Component.text("- " + shut, NamedTextColor.RED));
+                    if (!enabled) to.sendMessage(Component.text("- It's off (enabled: false in config.yml). Set enabled: true once the settings here are right, then /bluemapauth reload.", NamedTextColor.YELLOW));
                 }
                 for (String p : problems) to.sendMessage(Component.text("- " + p, NamedTextColor.RED));
                 for (String name : List.of("WelcomeWagon", "BlueMap", "LuckPerms")) {
                     boolean on = getServer().getPluginManager().isPluginEnabled(name);
                     to.sendMessage(Component.text(name + ": " + (on ? "found" : "missing, so " + missing(name)), on ? NamedTextColor.WHITE : NamedTextColor.RED));
                 }
-                PosseState posse = (live != null ? live : new LiveAccess("", getLogger(), System::currentTimeMillis)).posseState();
-                to.sendMessage(Component.text("Posse: " + posse.line(), posse == PosseState.READY ? NamedTextColor.WHITE : NamedTextColor.RED));
+                LiveAccess asked = live != null ? live : new LiveAccess("", Setup.read(getConfig()).withoutPosse(), getDataFolder().toPath().getParent(), getLogger(), System::currentTimeMillis);
+                PosseState posse = asked.posseState();
+                WithoutPosse without = asked.withoutPosse();
+                boolean fine = posse == PosseState.READY || (posse == PosseState.ABSENT && without.chosen());
+                to.sendMessage(Component.text("Posse: " + posse.line(), fine ? NamedTextColor.WHITE : NamedTextColor.RED));
+                if (posse == PosseState.ABSENT) {
+                    to.sendMessage(Component.text("Without Posse: " + without.describe(), without.chosen() ? NamedTextColor.WHITE : NamedTextColor.RED));
+                    if (without.worlds() == WithoutPosse.Worlds.AUTO)
+                        to.sendMessage(Component.text("Multiverse-Core: " + (asked.mode().multiverse() ? "installed, so maps follow world-permission." : "not installed, so every world's map is listed."), NamedTextColor.WHITE));
+                }
                 if (live != null && posse == PosseState.READY && !live.snapshotFresh())
                     to.sendMessage(Component.text("The player list hasn't been updated for over 5 seconds, so each viewer sees only themselves until it is.", NamedTextColor.RED));
             }
