@@ -5,6 +5,9 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
@@ -22,22 +25,38 @@ import java.util.logging.Logger;
  * <ul>
  *   <li>no WelcomeWagon: nobody can sign in, and every map session ends at its next check;</li>
  *   <li>no BlueMap: no maps;</li>
- *   <li>a viewer who isn't in game, and no LuckPerms: no maps, and only themselves;</li>
- *   <li>no Posse: nobody but the viewer themselves on the map.</li>
+ *   <li>a viewer who isn't in game, and no LuckPerms: no maps that need a permission, and only themselves;</li>
+ *   <li>Posse installed (loaded, or its folder there) but not running, older than 0.13.0 or paused: no maps, and only
+ *       themselves (K907);</li>
+ *   <li>Posse with no circles: only themselves;</li>
+ *   <li>no Posse at all: without-posse in config.yml decides, and while it's unset there are no maps (owner, 2026-12-04).</li>
  * </ul>
  */
 public final class LiveAccess implements Access {
     static final long PERMISSIONS_FOR_MS = 30_000;
+    private static final Class<?>[] MAY_BE_IN = {Predicate.class, String.class};
+    private static final Class<?>[] SHARES_CIRCLE = {Predicate.class, Player.class};
+    private static final Class<?>[] IN_SHARED_CIRCLE = {Player.class, Player.class};
 
     private final String worldPermission;
+    private final WithoutPosse withoutPosse;
+    private final Path pluginsFolder;
+    private final boolean posseInstalled, multiverseInstalled;
     private final Logger log;
     private final LongSupplier clock;
     private volatile Map<String, String> mapWorlds = Map.of();
+    private volatile Snapshot<Player> snapshot = null;
     private record Cached(Predicate<String> has, long at) {}
     private final Map<UUID, Cached> offline = new ConcurrentHashMap<>();
 
-    public LiveAccess(String worldPermission, Logger log, LongSupplier clockMillis) {
+    /** @param pluginsFolder the server's plugins folder, to tell an installed plugin that didn't load from one that isn't there */
+    public LiveAccess(String worldPermission, WithoutPosse withoutPosse, Path pluginsFolder, Logger log, LongSupplier clockMillis) {
         this.worldPermission = worldPermission;
+        this.withoutPosse = withoutPosse == null ? WithoutPosse.UNSET : withoutPosse;
+        this.pluginsFolder = pluginsFolder;
+        // Read once per start or reload: a jar only changes with a restart.
+        this.posseInstalled = Installed.inFolder(pluginsFolder, "Posse");
+        this.multiverseInstalled = Installed.inFolder(pluginsFolder, "Multiverse-Core");
         this.log = log;
         this.clock = clockMillis;
     }
@@ -51,6 +70,95 @@ public final class LiveAccess implements Access {
             log.warning("Couldn't read BlueMap's maps (" + e.getClass().getSimpleName() + "), so the map shows none until it can.");
             mapWorlds = Map.of();
         }
+    }
+
+    /**
+     * Works out who may see whom among the players in game, from Posse, for the next few seconds of map requests (K907).
+     * Call on the server thread, once a second. A pair counts only when Posse's {@code inSharedCircle} and its away
+     * check {@code sharesCircle} both say yes, so it's a shared circle and nothing else: standing in the same world
+     * doesn't count, and neither does posse.bypass. Anything that goes wrong leaves nobody visible.
+     */
+    public void takeSnapshot() {
+        long now = clock.getAsLong();
+        try {
+            snapshot = read(now);
+        } catch (RuntimeException | LinkageError e) {
+            snapshot = Snapshot.nobody(now);
+        }
+    }
+
+    private Snapshot<Player> read(long now) {
+        if (posseState() != PosseState.READY) return Snapshot.nobody(now);
+        Plugin posse = Bukkit.getPluginManager().getPlugin("Posse");
+        Method inShared, shares;
+        try {
+            inShared = posse.getClass().getMethod("inSharedCircle", IN_SHARED_CIRCLE);
+            shares = posse.getClass().getMethod("sharesCircle", SHARES_CIRCLE);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return Snapshot.nobody(now);
+        }
+        Map<UUID, Player> online = new HashMap<>();
+        for (Player p : Bukkit.getOnlinePlayers()) online.put(p.getUniqueId(), p);
+        Map<UUID, Set<UUID>> sees = new HashMap<>();
+        for (Player a : online.values()) {
+            Set<UUID> mine = new HashSet<>();
+            Predicate<String> aHas = a::hasPermission;
+            for (Player b : online.values()) {
+                if (a == b) continue;
+                if (yes(posse, inShared, a, b) && yes(posse, shares, aHas, b)) mine.add(b.getUniqueId());
+            }
+            sees.put(a.getUniqueId(), mine);
+        }
+        return new Snapshot<>(now, true, sees, online);
+    }
+
+    private static boolean yes(Plugin p, Method m, Object... args) {
+        try {
+            return Boolean.TRUE.equals(m.invoke(p, args));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return false;
+        }
+    }
+
+    /** What Posse lets the map do right now. Safe from any thread. */
+    public PosseState posseState() {
+        Plugin p = Bukkit.getPluginManager().getPlugin("Posse");
+        if (p == null) return PosseState.of(false, posseInstalled || folderThere("Posse"), false, false, true, false);
+        if (!p.isEnabled()) return PosseState.NOT_RUNNING;
+        boolean newEnough;
+        try {
+            p.getClass().getMethod("mayBeIn", MAY_BE_IN);
+            newEnough = true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            newEnough = false;
+        }
+        Object paused = call("Posse", "paused", new Class<?>[0]);
+        Object circles = call("Posse", "circlesSetUp", new Class<?>[0]);
+        return PosseState.of(true, true, true, newEnough, !Boolean.FALSE.equals(paused), Boolean.TRUE.equals(circles));
+    }
+
+    /** Who decides the map right now. Safe from any thread. */
+    public Mode mode() {
+        boolean multiverse = Bukkit.getPluginManager().getPlugin("Multiverse-Core") != null || multiverseInstalled || folderThere("Multiverse-Core");
+        return new Mode(posseState(), withoutPosse, multiverse);
+    }
+
+    public WithoutPosse withoutPosse() { return withoutPosse; }
+
+    /** An unreadable folder counts as there, so a plugin that may be installed is never taken as absent. */
+    private boolean folderThere(String plugin) {
+        if (pluginsFolder == null) return true;
+        try {
+            return Files.exists(pluginsFolder.resolve(plugin)) || !Files.isDirectory(pluginsFolder);
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
+    /** Whether the player list is being kept up to date: false when the last snapshot is missing or stale. */
+    public boolean snapshotFresh() {
+        Snapshot<Player> s = snapshot;
+        return s != null && s.fresh(clock.getAsLong());
     }
 
     @Override
@@ -74,33 +182,33 @@ public final class LiveAccess implements Access {
     @Override
     public Map<String, String> mapWorlds() { return mapWorlds; }
 
+    /**
+     * A world's map needs both: the world's own permission, such as Multiverse's, and Posse's home worlds saying the
+     * viewer may be there (owner, 2026-12-03: "Both required"). No Posse, an old or paused one, or permissions that
+     * can't be read mean no.
+     */
     @Override
     public boolean mayEnter(UUID viewer, String world) {
-        String node = worldPermission.replace("{world}", world);
+        Mode mode = mode();
+        if (!mode.mapsAllowed()) return false;
         Player p = Bukkit.getPlayer(viewer);
-        if (p != null) return p.hasPermission(node);
-        Predicate<String> has = offlinePermissions(viewer);
-        return has != null && has.test(node);
+        Predicate<String> has = p != null ? p::hasPermission
+                : (mode.checkWorldPermission() || mode.askPosse()) ? offlinePermissions(viewer) : null;
+        return WorldRule.maySee(mode, has, worldPermission, world,
+                (perms, w) -> Boolean.TRUE.equals(call("Posse", "mayBeIn", MAY_BE_IN, perms, w)));
     }
 
     @Override
     public Set<UUID> visible(UUID viewer, Set<UUID> players) {
-        Set<UUID> out = new HashSet<>();
-        if (players.contains(viewer)) out.add(viewer);
-        if (Bukkit.getPluginManager().getPlugin("Posse") == null) return out;
-        Player me = Bukkit.getPlayer(viewer);
-        Predicate<String> mine = me == null ? offlinePermissions(viewer) : null;
-        if (me == null && mine == null) return out;
-        for (UUID id : players) {
-            if (id.equals(viewer)) continue;
-            Player them = Bukkit.getPlayer(id);
-            if (them == null) continue;
-            Object ok = me != null
-                    ? call("Posse", "mayReach", new Class<?>[]{Player.class, Player.class}, me, them)
-                    : call("Posse", "sharesCircle", new Class<?>[]{Predicate.class, Player.class}, mine, them);
-            if (Boolean.TRUE.equals(ok)) out.add(id);
-        }
-        return out;
+        Mode mode = mode();
+        if (mode.posse() == PosseState.ABSENT) return WorldRule.withoutPosse(mode, viewer, players);
+        // Asked again here, so a Posse that pauses or stops shows nobody but the viewer at once, not when the copy goes stale.
+        if (!mode.circlesAnswer()) return players.contains(viewer) ? Set.of(viewer) : Set.of();
+        Snapshot<Player> s = snapshot;
+        long now = clock.getAsLong();
+        if (s == null) s = Snapshot.nobody(now);
+        return s.visible(now, viewer, players, () -> offlinePermissions(viewer),
+                (has, them) -> Boolean.TRUE.equals(call("Posse", "sharesCircle", SHARES_CIRCLE, has, them)));
     }
 
     private Predicate<String> offlinePermissions(UUID viewer) {

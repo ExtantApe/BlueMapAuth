@@ -23,6 +23,8 @@ class SetupTest {
             assertFalse(r.ok());
             assertEquals(1, r.problems().size(), r.problems().toString());
             assertTrue(r.problems().getFirst().startsWith("public-url"));
+            assertEquals(com.extantape.bluemapauth.access.WithoutPosse.UNSET, r.withoutPosse(), "without Posse, nothing is chosen for the admin");
+            assertFalse(r.withoutPosse().chosen());
         }
     }
 
@@ -74,5 +76,28 @@ class SetupTest {
     void rateLimitsStayInRange() {
         assertFalse(read(GOOD + "rate-limits: {per-ip-per-10-minutes: 0}\n").ok());
         assertFalse(read(GOOD + "rate-limits: {site-wide-per-minute: 1000}\n").ok());
+    }
+
+    @Test
+    void withoutPosseIsUnsetUnlessBothPartsAreChosen() {
+        assertFalse(read(GOOD).withoutPosse().chosen());
+        assertFalse(read(GOOD + "without-posse: {players: self}\n").withoutPosse().chosen());
+        var r = read(GOOD + "without-posse: {players: Self, worlds: ' auto '}\n");
+        assertTrue(r.ok(), r.problems().toString());
+        assertEquals(com.extantape.bluemapauth.access.WithoutPosse.Players.SELF, r.withoutPosse().players());
+        assertEquals(com.extantape.bluemapauth.access.WithoutPosse.Worlds.AUTO, r.withoutPosse().worlds());
+        assertTrue(read(GOOD + "without-posse: {players: everyone, worlds: everyone}\n").withoutPosse().chosen());
+        assertTrue(read(GOOD + "without-posse: {players: self, worlds: permission}\n").ok());
+    }
+
+    @Test
+    void aWithoutPosseValueItDoesntKnowStopsTheMapAndIsNeverGuessed() {
+        for (String yaml : new String[]{"without-posse: {players: all, worlds: auto}\n", "without-posse: {players: self, worlds: multiverse}\n",
+                "without-posse: {players: true, worlds: auto}\n"}) {
+            var r = read(GOOD + yaml);
+            assertFalse(r.ok(), yaml);
+            assertTrue(r.problems().stream().anyMatch(p -> p.startsWith("without-posse.")), r.problems().toString());
+            assertFalse(r.withoutPosse().chosen(), yaml);
+        }
     }
 }

@@ -2,16 +2,20 @@
 // driven from the console, over HTTP and with mineflayer bots. Built in a temp folder on 127.0.0.1, never a copy of a
 // real server, and deleted at the end, pass or fail.
 //
-// The people, all made up:
-//   Kid    in the "family" circle; may enter the overworld only. Away from the game unless the test says otherwise.
+// The people, all made up. The map shows a player only to someone who shares a circle with them, in game or away
+// (K907), and a world's map only to someone with the world's permission whose home worlds include it.
+//   Kid    in the "family" circle, whose home worlds are the overworld and its Nether. Has the overworld's and the
+//          End's permission, so the End is the adult world home worlds keep the kid out of. Away unless the test says.
 //   Mum    in the "family" circle; overworld only. In game.
-//   Adult  no circle; may enter the overworld and the End. In game.
-//   Guest  no circle; overworld only. In game, in the same world as everyone.
+//   Adult  in the "grownups" circle (unlimited); may enter the overworld and the End. In game, in the same world.
+//   Guest  no circle (no-circle home worlds: the overworld); overworld only. In game, in the same world as everyone.
 //
 //   MK_TEST_JARS        folder with paper-26.1.2.jar, LuckPerms-Bukkit-*.jar, bluemap-*-paper.jar
 //   MK_TEST_EULA        an eula.txt the owner already accepted. It's copied, never written.
 //   MK_TEST_RUN         where the server is built. Must be under a temp folder.
-//   MK_TEST_POSSE  a Posse jar with sharesCircle (Posse 0.11.0 or newer)
+//   MK_TEST_POSSE       a Posse jar with mayBeIn (Posse 0.13.0 or newer)
+//   MK_TEST_OLD_POSSE   run with this older Posse jar (0.12.0, no mayBeIn) instead, to check it gives no maps and
+//                       /bluemapauth status says Posse is too old
 //   MK_TEST_VERSION     26.1.2 (default), 26.2 or 26.3: which paper-<version>.jar in MK_TEST_JARS to run
 //   (26.2 and 26.3 also need ViaVersion-*.jar and ViaBackwards-*.jar in MK_TEST_JARS; the bots join as 1.21.11)
 //   MK_TEST_PORT        the game port (default 25618)
@@ -20,6 +24,11 @@
 //   MK_TEST_WELCOMEWAGON    a WelcomeWagon jar with the map hand-off (0.4 or newer)
 //   MK_TEST_JAVA        a Java 25 to run Paper with
 //   MK_TEST_MISSING=1   run without Posse and LuckPerms instead, to check every missing piece fails closed
+//   MK_TEST_NO_POSSE=1  run without Posse but with LuckPerms, to check the without-posse settings: a fresh install
+//                       shows nothing, an enabled map with without-posse unset lists no maps, and each choice the admin
+//                       can make does what config.yml says, with and without Multiverse-Core (its plugins folder)
+// Posse's jar is named so it sorts after BlueMapAuth's in the normal run and before it in the old-Posse run, to check
+// paper-plugin.yml loads it first either way.
 //   MK_TEST_PROXY=1     put a throwaway Caddy on 127.0.0.1 in front of the map, running the staged map site block
 //                       (MK_TEST_CADDY_DRAFT, default ~/Minecraft/_tools/caddy/map-site.caddy.draft) over plain http
 import { spawn } from 'node:child_process'
@@ -33,6 +42,8 @@ import mineflayer from 'mineflayer'
 const must = n => { const v = process.env[n]; if (!v) throw new Error('Set ' + n + ' (see the top of test/live/bluemapauth.mjs)'); return v }
 const JAVA = process.env.MK_TEST_JAVA ?? 'java'
 const MISSING = process.env.MK_TEST_MISSING === '1'
+const NO_POSSE = process.env.MK_TEST_NO_POSSE === '1'
+const WITH_POSSE = !MISSING && !NO_POSSE
 const PROXY = process.env.MK_TEST_PROXY === '1'
 const DRAFT = process.env.MK_TEST_CADDY_DRAFT ?? path.join(os.homedir(), 'Minecraft/_tools/caddy/map-site.caddy.draft')
 const JARS = must('MK_TEST_JARS'), EULA = must('MK_TEST_EULA'), POSSE = must('MK_TEST_POSSE'), WELCOMEWAGON = must('MK_TEST_WELCOMEWAGON')
@@ -47,6 +58,8 @@ if (MK.length !== 1) throw new Error('Run ./gradlew clean build first: expected 
 
 const VERSION = process.env.MK_TEST_VERSION ?? '26.1.2'
 const OLD_MAYOR = process.env.MK_TEST_OLD_MAYOR
+const OLD_POSSE = process.env.MK_TEST_OLD_POSSE
+const POSSE_JAR = OLD_POSSE ?? POSSE
 const PORT = Number(process.env.MK_TEST_PORT ?? 25618), LK_WEB = 25692, MAP_WEB = 25694, BLUEMAP = 25695, CADDY = 25696
 // Browsers reach the map through Caddy in proxy mode, straight otherwise.
 const MAP_PORT = PROXY ? CADDY : MAP_WEB
@@ -74,14 +87,15 @@ const KID = offlineUuid('Kid'), MUM = offlineUuid('Mum'), ADULT = offlineUuid('A
 
 const dir = path.join(RUN, 'bluemapauth-' + VERSION)
 rmSync(dir, { recursive: true, force: true })
-for (const p of ['WelcomeWagon', 'LuckPerms', 'Posse', 'BlueMapAuth', ...(MISSING && OLD_MAYOR ? ['Mayor'] : [])]) mkdirSync(path.join(dir, 'plugins', p), { recursive: true })
+for (const p of ['WelcomeWagon', 'LuckPerms', ...(WITH_POSSE ? ['Posse'] : []), 'BlueMapAuth', ...(MISSING && OLD_MAYOR ? ['Mayor'] : [])]) mkdirSync(path.join(dir, 'plugins', p), { recursive: true })
 copyFileSync(jar(new RegExp('^paper-' + VERSION.replaceAll('.', '\\.') + '\\.jar$')), path.join(dir, 'paper.jar'))
 // mineflayer speaks 26.1 and 1.21.11 only, so 26.2 and 26.3 get ViaVersion and ViaBackwards and a 1.21.11 bot.
 if (VERSION !== '26.1.2') for (const re of [/^ViaVersion-.*\.jar$/, /^ViaBackwards-.*\.jar$/]) copyFileSync(jar(re), path.join(dir, 'plugins', jar(re).split('/').pop()))
 copyFileSync(EULA, path.join(dir, 'eula.txt'))
 if (!MISSING) copyFileSync(jar(/^LuckPerms-Bukkit-.*\.jar$/), path.join(dir, 'plugins/LuckPerms.jar'))
 copyFileSync(jar(/^bluemap-.*-paper\.jar$/), path.join(dir, 'plugins/BlueMap.jar'))
-if (!MISSING) copyFileSync(POSSE, path.join(dir, 'plugins/Posse.jar'))
+const POSSE_FILE = OLD_POSSE ? 'AA-Posse.jar' : 'zz-Posse.jar'
+if (WITH_POSSE) copyFileSync(POSSE_JAR, path.join(dir, 'plugins', POSSE_FILE))
 if (MISSING && OLD_MAYOR) copyFileSync(OLD_MAYOR, path.join(dir, 'plugins/Mayor.jar'))
 copyFileSync(WELCOMEWAGON, path.join(dir, 'plugins/WelcomeWagon.jar'))
 copyFileSync(path.join(LIBS, MK[0]), path.join(dir, 'plugins/BlueMapAuth.jar'))
@@ -107,13 +121,26 @@ configFrom(path.join(dir, 'lk.yml'), path.join(dir, 'plugins/WelcomeWagon/config
   ['enabled: false', 'enabled: true'], ['enabled: false', 'enabled: true'], ['enabled: false', 'enabled: true'],
   ['port: 25680', 'port: ' + LK_WEB], ['public-url: ""', 'public-url: "' + PLAY + '"'],
   ['map-address: ""', 'map-address: "' + MAP + '"']])
-writeFileSync(path.join(dir, 'hr.yml'), await fromJar(POSSE, 'config.yml'))
-configFrom(path.join(dir, 'hr.yml'), path.join(dir, 'plugins/Posse/config.yml'), [['circles: []', 'circles:\n  - family']])
-configFrom(path.join(ROOT, 'src/main/resources/config.yml'), path.join(dir, 'plugins/BlueMapAuth/config.yml'), [
+writeFileSync(path.join(dir, 'hr.yml'), await fromJar(POSSE_JAR, 'config.yml'))
+const POSSE_CONF = path.join(dir, 'plugins/Posse/config.yml')
+/** Posse's config with the test's circles and home worlds; with none, no circles at all. */
+function posseConfig(circles = true) {
+  configFrom(path.join(dir, 'hr.yml'), POSSE_CONF, circles ? [['circles: []', 'circles:\n  - family\n  - grownups'],
+    ['home-worlds: {}', 'home-worlds:\n  family:\n    worlds: [world, world_nether]\n  grownups:\n    unlimited: true\n  no-circle:\n    worlds: [world]'],
+    ['lobby-world: ""', 'lobby-world: world']] : [])
+}
+if (WITH_POSSE) posseConfig()
+const BMA_CONF = path.join(dir, 'plugins/BlueMapAuth/config.yml'), SHIPPED = path.join(ROOT, 'src/main/resources/config.yml')
+/** The test's BlueMapAuth settings, with without-posse lines if given. */
+const bmaConfig = (withoutPosse = []) => configFrom(SHIPPED, BMA_CONF, [...withoutPosse,
   ['enabled: false', 'enabled: true'], ['port: 8180', 'port: ' + MAP_WEB], ['public-url: ""', 'public-url: "' + MAP + '"'],
   ['bluemap-url: "http://127.0.0.1:8100"', 'bluemap-url: "http://127.0.0.1:' + BLUEMAP + '"'],
   ['sign-in-url: ""', 'sign-in-url: "' + PLAY + '"'], ['world-permission: "multiverse.access.{world}"', 'world-permission: "mktest.world.{world}"'],
   ['per-ip-per-10-minutes: 10', 'per-ip-per-10-minutes: 20']])
+const unset = [], choose = (players, worlds) => [['players: ""', `players: "${players}"`], ['worlds: ""', `worlds: "${worlds}"`]]
+// Without Posse, the first start is a fresh install: BlueMapAuth writes its own default config, untouched.
+if (!NO_POSSE) bmaConfig(unset)
+else rmSync(path.join(dir, 'plugins/BlueMapAuth'), { recursive: true, force: true })
 
 const log = []
 let proc, exited
@@ -246,9 +273,9 @@ const mapsIn = s => { try { return JSON.parse(s).maps ?? [] } catch { return nul
 const playersIn = s => { try { return (JSON.parse(s).players ?? []).map(p => p.uuid) } catch { return null } }
 
 /**
- * Without Posse and LuckPerms (MK_TEST_MISSING=1). Every missing piece answers "no": an away viewer gets no maps
- * (no LuckPerms to read their permissions) and nobody on the map, and an in-game viewer sees only themselves (no
- * Posse). Adult is an operator here, so has every world's permission while in game.
+ * Without Posse and LuckPerms (MK_TEST_MISSING=1). Every missing piece answers no: without Posse nobody gets a map,
+ * not even an operator in game, and nobody is shown but the viewer. Adult is an operator here, so has every world's
+ * permission while in game.
  */
 async function missingPieces() {
   send('op Adult')
@@ -261,15 +288,132 @@ async function missingPieces() {
   check('and no players either', (await kid.map.req('/maps/world/live/players.json')).status === 404)
   const adult = await openMap(ADULT, 'Adult')
   const adultMaps = mapsIn((await adult.map.req('/settings.json')).body)
-  check('an operator in game gets the maps they may enter', adultMaps?.length === 3, JSON.stringify(adultMaps))
-  const seen = playersIn((await adult.map.req('/maps/world/live/players.json')).body)
-  check('but sees only themselves: no Posse to say who they may reach' + (OLD_MAYOR ? ', and an old Mayor jar on the server is ignored' : ''), seen?.length === 1 && seen[0] === ADULT, JSON.stringify(seen))
+  check('without Posse and with without-posse unset, even an operator in game gets no maps' + (OLD_MAYOR ? ', and an old Mayor jar on the server is ignored' : ''), Array.isArray(adultMaps) && adultMaps.length === 0, JSON.stringify(adultMaps))
   const status = log.length
   send('bluemapauth status')
   await sleep(800)
   const said = log.slice(status).join('\n')
   check('/bluemapauth status names what\'s missing and what that means', /LuckPerms: missing, so someone who isn't in game sees no maps/.test(said)
-    && /Posse: missing, so the map shows nobody but the viewer themselves/.test(said))
+    && /Posse: not installed, so without-posse in config\.yml decides/.test(said) && /Without Posse: not set, so no maps are listed\. To open the map without Posse, set without-posse\.players/.test(said))
+}
+
+/** With Posse 0.12.0, which has no mayBeIn (MK_TEST_OLD_POSSE). Nobody gets a map, and the status says why. */
+async function oldPosse() {
+  const perms = [[ADULT, 'mktest.world.world'], [ADULT, 'mktest.world.world_the_end'], [ADULT, 'posse.circle.grownups'], [MUM, 'posse.circle.grownups']]
+  for (const [u, node] of perms) { send(`lp user ${u} permission set ${node} true`); await sleep(250) }
+  await sleep(2000)
+  await bot('Adult'); await bot('Mum')
+  const adult = await openMap(ADULT, 'Adult')
+  check('with Posse 0.12.0 the hand-off still works', adult.status === 204, String(adult.status))
+  const maps = mapsIn((await adult.map.req('/settings.json')).body)
+  check('but an adult in game with both worlds\' permission gets no maps', Array.isArray(maps) && maps.length === 0, JSON.stringify(maps))
+  check('and no players', (await adult.map.req('/maps/world/live/players.json')).status === 404)
+  const status = log.length
+  send('bluemapauth status')
+  await sleep(800)
+  const said = log.slice(status).join('\n')
+  check('/bluemapauth status says Posse is too old and what to do', /Posse: too old for the map \(it needs 0\.13\.0 or newer\), so no maps are listed/.test(said), said.split('\n').find(l => /Posse:/.test(l)))
+}
+
+/** Sends /bluemapauth status and returns what it said. */
+async function status() {
+  const at = log.length
+  send('bluemapauth status')
+  await sleep(800)
+  return log.slice(at).join('\n')
+}
+/** Rewrites BlueMapAuth's config with these without-posse choices and reloads. */
+async function reloadWith(lines) {
+  bmaConfig(lines)
+  const at = log.length
+  send('bluemapauth reload')
+  await waitFor(/BlueMapAuth reloaded/, 20000, at).catch(() => {})
+  return log.slice(at).join('\n')
+}
+
+/**
+ * Without Posse, with LuckPerms (MK_TEST_NO_POSSE=1). The admin decides who sees what in without-posse, and until they
+ * do nothing is shown (owner, 2026-12-04). Kid, Mum and Guest have the overworld's permission; Adult the overworld's
+ * and the End's. Kid stays away; the others are in game.
+ */
+async function withoutPosse(fresh, blueMaps) {
+  check('a fresh install leaves BlueMapAuth\'s config exactly as shipped', fresh.untouched)
+  check('and with that default config the map isn\'t served at all', fresh.port !== 200 && fresh.port !== 401, String(fresh.port))
+  check('/bluemapauth status says it\'s off and how to turn it on', /Not serving the map/.test(fresh.said) && /It's off \(enabled: false in config\.yml\)/.test(fresh.said),
+    fresh.said.split('\n').filter(l => /Not serving|It's off/.test(l)).join(' | ').replace(/^.*?INFO\]: /, ''))
+  check('and how to choose who sees what without Posse', /Posse: not installed/.test(fresh.said) && /Without Posse: not set, so no maps are listed\. To open the map without Posse, set without-posse\.players \(self or everyone\) and without-posse\.worlds/.test(fresh.said))
+
+  const perms = [[KID, 'mktest.world.world'], [MUM, 'mktest.world.world'], [GUEST, 'mktest.world.world'], [ADULT, 'mktest.world.world'], [ADULT, 'mktest.world.world_the_end']]
+  for (const [u, node] of perms) { send(`lp user ${u} permission set ${node} true`); await sleep(250) }
+  await sleep(2000)
+  await bot('Mum'); await bot('Adult'); await bot('Guest')
+
+  // Enabled, without-posse still unset: the sign-in works, and nothing is shown.
+  let said = await reloadWith(unset)
+  check('enabled with without-posse unset, BlueMapAuth serves and warns that nothing is chosen', /Serving the map/.test(said) && /Without Posse: not set/.test(said))
+  // A reload restarts the map server, which ends its sessions, so each step signs in again.
+  let adult = await openMap(ADULT, 'Adult'), kid = await openMap(KID, 'Kid')
+  const signIn = async () => { adult = await openMap(ADULT, 'Adult'); kid = await openMap(KID, 'Kid') }
+  check('the hand-off works', adult.status === 204 && kid.status === 204, adult.status + ' ' + kid.status)
+  let maps = mapsIn((await adult.map.req('/settings.json')).body)
+  check('but an adult in game with both worlds\' permission gets no maps', Array.isArray(maps) && maps.length === 0, JSON.stringify(maps))
+  check('and no players', (await adult.map.req('/maps/world/live/players.json')).status === 404)
+
+  // self, auto, no Multiverse-Core: every map, only themselves.
+  said = await reloadWith(choose('self', 'auto'))
+  await signIn()
+  check('opted in to self and auto, BlueMapAuth says what that means', /Without Posse: each viewer sees only themselves, and maps follow world-permission while Multiverse is installed/.test(said))
+  maps = mapsIn((await kid.map.req('/settings.json')).body)
+  check('without Multiverse-Core, auto skips the world check: the away kid gets every map', maps?.length === blueMaps.length, JSON.stringify(maps))
+  const over = maps?.find(m => /world$|overworld/.test(m)) ?? maps?.[0]
+  const adultMaps = mapsIn((await adult.map.req('/settings.json')).body)
+  const end = adultMaps?.find(m => /end/.test(m))
+  let seen = await seenBy(adult.map, over)
+  check('players: self, so the adult in game sees only themselves', seen?.length === 1 && seen[0] === ADULT, JSON.stringify(seen))
+  seen = await seenBy(kid.map, over)
+  check('and the away kid sees no one, not even the adult in the same world', Array.isArray(seen) && seen.length === 0, JSON.stringify(seen))
+  said = await status()
+  check('/bluemapauth status says Multiverse-Core isn\'t installed and what that means', /Multiverse-Core: not installed, so every world's map is listed/.test(said))
+  check('and says what a server with kids should use instead, without refusing', /On a server with kids, set without-posse\.players: self and without-posse\.worlds: permission, or install Posse/.test(said))
+
+  // Multiverse-Core installed (its plugins folder, so it counts even if it didn't load): auto follows world-permission.
+  const mv = path.join(dir, 'plugins/Multiverse-Core')
+  mkdirSync(mv)
+  await reloadWith(choose('self', 'auto'))
+  await signIn()
+  maps = mapsIn((await kid.map.req('/settings.json')).body)
+  check('with Multiverse-Core installed, auto follows world-permission: the away kid (via LuckPerms) gets only the overworld', maps?.length === 1 && maps[0] === over, JSON.stringify(maps))
+  check('and the End\'s map is a 404 for the kid', end && (await kid.map.req(`/maps/${end}/settings.json`)).status === 404)
+  maps = mapsIn((await adult.map.req('/settings.json')).body)
+  check('while the adult gets the overworld and the End', maps?.length === 2 && maps.includes(end), JSON.stringify(maps))
+  said = await status()
+  check('/bluemapauth status says Multiverse-Core is installed', /Multiverse-Core: installed, so maps follow world-permission/.test(said))
+  rmSync(mv, { recursive: true, force: true })
+
+  // permission: always follows world-permission, Multiverse or not.
+  await reloadWith(choose('self', 'permission'))
+  await signIn()
+  maps = mapsIn((await kid.map.req('/settings.json')).body)
+  check('worlds: permission follows world-permission without Multiverse-Core too', maps?.length === 1 && maps[0] === over, JSON.stringify(maps))
+
+  // everyone: the admin's choice for an adults-only server.
+  await reloadWith(choose('everyone', 'everyone'))
+  await signIn()
+  seen = await seenBy(kid.map, over)
+  check('players: everyone, so the away kid sees every player on the map', [MUM, ADULT, GUEST].every(u => seen?.includes(u)), JSON.stringify(seen))
+  maps = mapsIn((await kid.map.req('/settings.json')).body)
+  check('and worlds: everyone lists every map', maps?.length === blueMaps.length, JSON.stringify(maps))
+
+  // A value it doesn't know: refused, never guessed.
+  said = await reloadWith(choose('all', 'auto'))
+  check('a without-posse value it doesn\'t know stops the map and says which', /without-posse\.players is "all"/.test(said) && /didn't start/.test(said))
+  check('and the map isn\'t served', await new Browser(MAP_PORT).req('/').then(r => r.status, () => 'no answer') !== 401)
+}
+
+/** Players listed on a map for a viewer's browser, after the once-a-second snapshot has caught up. */
+async function seenBy(browser, map) {
+  await sleep(2500)
+  return playersIn((await browser.req(`/maps/${map}/live/players.json`)).body)
 }
 
 // --- the run ---
@@ -279,6 +423,18 @@ try {
   // First start: BlueMap writes its configs and Paper the worlds. Then BlueMap may download the client's resources, on
   // its own web port, bound to this machine only.
   await start()
+  let fresh = null
+  if (NO_POSSE) {
+    const untouched = readFileSync(BMA_CONF, 'utf8') === readFileSync(SHIPPED, 'utf8')
+    const port = await new Browser(MAP_PORT).req('/').then(r => r.status, () => 'no answer')
+    fresh = { untouched, port, said: await status() }
+    bmaConfig(unset) // the admin turns the map on, still without choosing anything for without-posse
+  }
+  if (WITH_POSSE) {
+    const order = n => log.findIndex(l => new RegExp('Enabling ' + n + ' v').test(l))
+    check('Paper reports no load-order loop', !log.some(l => /circular|cyclic|dependency cycle/i.test(l)), log.find(l => /circular|cyclic|dependency cycle/i.test(l)) ?? '')
+    check(`Posse (as ${POSSE_FILE}) is enabled before BlueMapAuth, whichever way the jars sort`, order('Posse') >= 0 && order('Posse') < order('BlueMapAuth'), order('Posse') + ' < ' + order('BlueMapAuth'))
+  }
   await stop()
   const bm = path.join(dir, 'plugins/BlueMap')
   configFrom(path.join(bm, 'core.conf'), path.join(bm, 'core.conf'), [['accept-download: false', 'accept-download: true']])
@@ -301,9 +457,11 @@ try {
   if (PROXY) { await startCaddy(); check('the staged map site block runs in a throwaway Caddy in front of the map', true) }
   for (const n of ['Kid', 'Mum', 'Adult', 'Guest']) send('whitelist add ' + n)
   if (MISSING) { await missingPieces(); throw 'done' }
-  const perms = [[KID, 'posse.circle.family'], [MUM, 'posse.circle.family'],
+  if (NO_POSSE) { await withoutPosse(fresh, blueMaps); throw 'done' }
+  if (OLD_POSSE) { await oldPosse(); throw 'done' }
+  const perms = [[KID, 'posse.circle.family'], [MUM, 'posse.circle.family'], [ADULT, 'posse.circle.grownups'],
     [KID, 'mktest.world.world'], [MUM, 'mktest.world.world'], [GUEST, 'mktest.world.world'],
-    [ADULT, 'mktest.world.world'], [ADULT, 'mktest.world.world_the_end']]
+    [ADULT, 'mktest.world.world'], [ADULT, 'mktest.world.world_the_end'], [KID, 'mktest.world.world_the_end']]
   for (const [u, node] of perms) { send(`lp user ${u} permission set ${node} true`); await sleep(250) }
   await sleep(2000)
 
@@ -334,7 +492,7 @@ try {
   const kidMaps = mapsIn((await kid.map.req('/settings.json')).body)
   const endMaps = adultMaps.filter(m => !kidMaps.includes(m))
   check('the adult sees the overworld\'s and the End\'s maps', adultMaps.length === 2 && endMaps.length === 1, JSON.stringify(adultMaps))
-  check('the kid sees only the overworld\'s map', kidMaps.length === 1 && adultMaps.includes(kidMaps[0]), JSON.stringify(kidMaps))
+  check('the kid sees only the overworld\'s map, though they also have the End\'s permission', kidMaps.length === 1 && adultMaps.includes(kidMaps[0]), JSON.stringify(kidMaps))
   const over = kidMaps[0], end = endMaps[0]
 
   let endLeak = []
@@ -342,7 +500,7 @@ try {
     const r = await kid.map.req(p)
     if (r.status !== 404) endLeak.push(p + ' ' + r.status)
   }
-  check('the End\'s map isn\'t there for the kid at all (404, like a map that doesn\'t exist)', endLeak.length === 0, endLeak.join(', '))
+  check('the kid has the End\'s permission but their home worlds leave it out, so its map isn\'t there at all (404)', endLeak.length === 0, endLeak.join(', '))
   check('while the adult gets it', (await adult.map.req(`/maps/${end}/settings.json`)).status === 200)
 
   // K70 security review, 2026-11-24: encoded, dot and capitalised paths, the live event stream and markers, sent
@@ -365,15 +523,30 @@ try {
   check('an away kid sees Mum, who shares their circle', awayKid?.includes(MUM), JSON.stringify(awayKid))
   check('and not the adult or the guest, though they\'re in the same world (D54)', !awayKid?.includes(ADULT) && !awayKid?.includes(GUEST))
 
-  // --- 3. in game, chat's reach decides (D41) ---
-  const inGameAdult = playersIn((await adult.map.req(`/maps/${over}/live/players.json`)).body)
-  check('an adult in game sees the players in their world', inGameAdult?.includes(GUEST) && inGameAdult?.includes(MUM), JSON.stringify(inGameAdult))
+  // --- 3. in game, the same rule: a shared circle only (K907) ---
+  const inGameAdult = await seenBy(adult.map, over)
+  check('an adult in game sees only themselves: nobody else is in their circle', inGameAdult?.length === 1 && inGameAdult[0] === ADULT, JSON.stringify(inGameAdult))
   await bot('Kid')
-  const inGameKid = playersIn((await kid.map.req(`/maps/${over}/live/players.json`)).body)
-  check('the kid in game sees what chat lets them reach: everyone in their world', [MUM, ADULT, GUEST, KID].every(u => inGameKid?.includes(u)), JSON.stringify(inGameKid))
+  const inGameKid = await seenBy(kid.map, over)
+  check('the kid in game sees Mum and themselves', inGameKid?.includes(MUM) && inGameKid?.includes(KID), JSON.stringify(inGameKid))
+  check('and never the adult or the guest from another circle, though they\'re in the same world', !inGameKid?.includes(ADULT) && !inGameKid?.includes(GUEST))
+  const adultNow = await seenBy(adult.map, over)
+  check('nor does the adult see the kid in game', adultNow && !adultNow.includes(KID), JSON.stringify(adultNow))
+
+  // --- 3b. no circles set up: everyone sees only themselves ---
+  posseConfig(false)
+  send('posse reload')
+  const noCircles = await seenBy(kid.map, over)
+  check('with no circles, the kid in game sees only themselves', noCircles?.length === 1 && noCircles[0] === KID, JSON.stringify(noCircles))
+  const noCirclesAdult = await seenBy(adult.map, over)
+  check('and the adult only themselves', noCirclesAdult?.length === 1 && noCirclesAdult[0] === ADULT, JSON.stringify(noCirclesAdult))
+  posseConfig()
+  send('posse reload')
+  const circlesBack = await seenBy(kid.map, over)
+  check('with the circles back, the kid sees Mum again', circlesBack?.includes(MUM), JSON.stringify(circlesBack))
   await leave('Kid')
-  const awayAgain = playersIn((await kid.map.req(`/maps/${over}/live/players.json`)).body)
-  check('back out of the game, only the circle again', awayAgain?.includes(MUM) && !awayAgain?.includes(ADULT) && !awayAgain?.includes(GUEST), JSON.stringify(awayAgain))
+  const awayAgain = await seenBy(kid.map, over)
+  check('back out of the game, still only the circle', awayAgain?.includes(MUM) && !awayAgain?.includes(ADULT) && !awayAgain?.includes(GUEST), JSON.stringify(awayAgain))
 
   // --- 4. losing the circle, or the world, reaches the map ---
   send(`lp user ${KID} permission unset posse.circle.family`)
@@ -401,9 +574,47 @@ try {
   const planted = await openMap(MUM, 'Mum').catch(e => ({ status: 'refused before the hand-off' }))
   check('and she can\'t open the map again, even with a session planted on disk', planted.status !== 204, String(planted.status))
 
-  // --- 6. BlueMap's own server stays on this machine ---
+  // --- 6. BlueMap's own server stays on this machine, or the map isn't served (K907) ---
   const bound = readFileSync(path.join(bm, 'webserver.conf'), 'utf8')
   check('BlueMap\'s web server is set to 127.0.0.1 only', /\nip: "127\.0\.0\.1"\s*$/.test(bound))
+  // Written only, never loaded into BlueMap: the test never opens BlueMap to the network.
+  writeFileSync(path.join(bm, 'webserver.conf'), bound + 'ip: "0.0.0.0"\n')
+  let at = log.length
+  send('bluemapauth reload')
+  await sleep(1500)
+  send('bluemapauth status')
+  await sleep(800)
+  let said = log.slice(at).join('\n')
+  check('set to every address, BlueMapAuth refuses to serve and says why', /Not serving the map/.test(said) && /listens on every address, so anyone could skip the sign-in/.test(said),
+    said.split('\n').filter(l => /Not serving|listens on/.test(l)).join(' | ').replace(/^.*?INFO\]: /, ''))
+  const refused = await new Browser(MAP_PORT).req('/').then(r => r.status, () => 'no answer')
+  check('and the map port no longer answers with the map', refused !== 200 && refused !== 401, String(refused))
+  writeFileSync(path.join(bm, 'webserver.conf'), bound)
+  at = log.length
+  send('bluemapauth reload')
+  await waitFor(/Serving the map on 127\.0\.0\.1/, 20000, at).catch(() => {})
+  check('back on 127.0.0.1, a reload serves the map again', log.slice(at).some(l => /Serving the map on 127\.0\.0\.1/.test(l)))
+
+  // --- 7. Posse paused (its config broken at startup): no maps, and nobody but the viewer ---
+  for (const n of Object.keys(bots)) await leave(n)
+  await stop()
+  writeFileSync(POSSE_CONF, 'circles: [family\n  this isn\'t yaml: [\n')
+  await start()
+  // As at the first start: wait until BlueMap lists its maps, then reload, so no maps below means refused, not unknown.
+  for (let i = 0, n = 0; i < 180 && n < 3; i++) { try { n = mapsIn(await (await fetch(`http://127.0.0.1:${BLUEMAP}/settings.json`)).text())?.length ?? 0 } catch {} ; await sleep(1000) }
+  at = log.length
+  send('bluemapauth reload')
+  await waitFor(/Serving the map on 127\.0\.0\.1:\d+ .* [1-9]\d* map\(s\) known/, 20000, at).catch(() => {})
+  check('with Posse paused, BlueMapAuth still serves and knows BlueMap\'s maps', log.slice(at).some(l => /[1-9]\d* map\(s\) known/.test(l)))
+  const pausedAdult = await openMap(ADULT, 'Adult')
+  const pausedMaps = mapsIn((await pausedAdult.map.req('/settings.json')).body)
+  check('with Posse paused, an adult with both worlds\' permission gets no maps', pausedAdult.status === 204 && Array.isArray(pausedMaps) && pausedMaps.length === 0, pausedAdult.status + ' ' + JSON.stringify(pausedMaps))
+  check('and no players', (await pausedAdult.map.req(`/maps/${over}/live/players.json`)).status === 404)
+  at = log.length
+  send('bluemapauth status')
+  await sleep(800)
+  said = log.slice(at).join('\n')
+  check('/bluemapauth status says Posse is paused or not running', /Posse: (paused|installed but not running), so no maps are listed/.test(said), said.split('\n').find(l => /Posse:/.test(l)))
 } catch (e) {
   if (e === 'done') e = null
   crashed = e
