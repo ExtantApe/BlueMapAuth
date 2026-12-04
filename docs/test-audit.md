@@ -5,7 +5,21 @@ Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". 
 
 
 
-## 2026-11-24: 0.2.2 check leftovers (0.2.3)
+## 2026-12-04: the web map behind circles (0.4.0, K907)
+
+All rows are kids' safety or fail-closed promises.
+
+| Promise | Covered by |
+| --- | --- |
+| A kid in game never sees an adult in another circle in the same world, nor the adult the kid | unit `SnapshotTest.aKidInGameNeverSeesAnAdultFromAnotherCircleInTheSameWorld`; bot section 3 |
+| An adult sees only their circle, in game or away; the same world doesn't count | unit `MapServerTest.anAdultSeesBothWorldsButOnlyThemselvesWithNoSharedCircle`, `SnapshotTest.aViewerWhoIsntInGameSeesOnlyTheirCircle`; bot sections 2 and 3 |
+| No circles, Posse missing, too old or paused: each viewer sees only themselves, and without a running Posse 0.13.0 nobody gets a map | unit `SnapshotTest.noCirclesSetUpMeansOnlyThemselves`, `WorldRuleAndPosseStateTest`; bot section 3b (no circles), section 7 (paused), missing mode, old Posse mode |
+| A stale or future snapshot counts as empty; a failing or unreadable check is a no; a player the snapshot doesn't list is never shown | unit `SnapshotTest` (four tests) |
+| A world's map needs both the world permission and home worlds; unknown permissions or an error mean no map | unit `WorldRuleAndPosseStateTest` (three tests); bot section 2, a kid with the End's permission whose home worlds leave it out gets 404 |
+| BlueMap listening anywhere but this machine, an unreadable config, or anything answering on another address stops the map, and status says how to fix it without naming an address | unit `BlueMapBindTest` (11 tests), `MapServerTest.aClosedMapAnswers503ToEverythingAndNeverAsksBlueMap`; bot section 6 (config set to every address, written but never loaded into BlueMap, then put back) |
+
+Gaps skipped: the network probe finding a real listener on another address has no bot check, since the test never opens BlueMap to the network; the unit test feeds made-up addresses and a stand-in probe, and checks the real probe against a loopback listener. The 30-second check closing a running map is unit-tested through `MapServer.close`, not on a server. Router and tunnel forwarding can't be seen from the machine.
+ (0.2.3)
 
 - Promises: a missing foreign flag counts as foreign; a working link signs in even when the site-wide limit is full.
 - Covered: `MapServerTest.aPlayerEntryWithNoForeignFlagIsLeftOut`, `aWorkingLinkStillSignsInWhenJunkTriesHaveFilledTheSiteWideLimit`; `RateLimiterTest.failedTriesFillTheSiteWideBudget` rewritten for the new rule.

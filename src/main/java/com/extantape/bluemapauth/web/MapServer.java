@@ -104,6 +104,8 @@ public final class MapServer {
     private HttpServer server;
     private ExecutorService pool;
     private HttpClient upstream;
+    /** Why the map is shut, or null while it's open. Once shut it stays shut until a new server starts (K907). */
+    private volatile String closed;
 
     public MapServer(Settings settings, Access access, Logger log, LongSupplier clockMillis) {
         this.settings = settings;
@@ -136,9 +138,21 @@ public final class MapServer {
 
     Sessions sessions() { return sessions; }
 
+    /**
+     * Shuts the map for everyone, for a reason only an admin sees in {@code /bluemapauth status}. Every request after
+     * this, sign-ins included, gets a plain 503 with nothing of the map. It stays shut until BlueMapAuth reloads.
+     */
+    public void close(String why) {
+        if (closed == null) closed = why == null || why.isBlank() ? "shut" : why;
+    }
+
+    /** Why the map is shut, or null while it's open. */
+    public String closedBecause() { return closed; }
+
     private void handle(HttpExchange x) {
         // Closed in finally, not by try-with-resources: that would close it before the catch could still answer.
         try {
+            if (closed != null) { plain(x, 503, "The map is closed for now."); return; }
             String path = x.getRequestURI().getRawPath();
             String method = x.getRequestMethod();
             if (path != null && path.equals("/handoff")) {

@@ -52,7 +52,7 @@ class MapServerTest {
     MapServer server;
     final HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
 
-    /** The rules: in game, chat's reach (here: same circle, or same world); away, circle only (D41, D54). */
+    /** The rule, in game or away: a shared circle only (K907, owner 2026-12-03). Here only Kid and Mum share one. */
     final Access access = new Access() {
         public Optional<Viewer> redeem(String token) { return Optional.ofNullable(tokens.remove(token)); }
         public boolean live(String session) { return liveSessions.contains(session); }
@@ -62,9 +62,7 @@ class MapServerTest {
             Set<UUID> out = new HashSet<>();
             for (UUID p : players) {
                 if (p.equals(viewer)) { out.add(p); continue; }
-                boolean family = Set.of(KID, MUM).containsAll(Set.of(viewer, p));
-                boolean sameWorld = online.contains(viewer) && !viewer.equals(KID) && !p.equals(KID);
-                if (family || sameWorld) out.add(p);
+                if (Set.of(KID, MUM).containsAll(Set.of(viewer, p))) out.add(p);
             }
             return out;
         }
@@ -371,15 +369,33 @@ class MapServerTest {
     }
 
     @Test
-    void anAdultSeesBothWorldsAndThePlayersTheyMayReach() throws Exception {
+    void anAdultSeesBothWorldsButOnlyThemselvesWithNoSharedCircle() throws Exception {
         online.add(ADULT);
         String adult = signIn(ADULT);
         var settings = get("/settings.json", adult).body();
         assertTrue(settings.contains("adult_map") && settings.contains("family_map"));
-        var players = get("/maps/adult_map/live/players.json", adult).body();
-        assertTrue(players.contains(ADULT.toString()) && players.contains(STRANGER.toString()) && players.contains(MUM.toString()));
+        var players = get("/maps/family_map/live/players.json", adult).body();
+        assertTrue(players.contains(ADULT.toString()), players);
+        assertFalse(players.contains(STRANGER.toString()) || players.contains(MUM.toString()), "standing in the same world doesn't count");
         assertFalse(players.contains(KID.toString()), "the kid stays hidden from an adult outside their circle");
         assertEquals(200, get("/maps/adult_map/live/markers.json", adult).statusCode());
+    }
+
+    @Test
+    void aClosedMapAnswers503ToEverythingAndNeverAsksBlueMap() throws Exception {
+        String kid = signIn(KID);
+        int before = upstreamSaw.size();
+        server.close("BlueMap's web server listens on every address");
+        assertEquals("BlueMap's web server listens on every address", server.closedBecause());
+        for (String p : List.of("/", "/settings.json", "/maps/family_map/live/players.json", "/maps/family_map/settings.json", "/assets/x.js")) {
+            var r = get(p, kid);
+            assertEquals(503, r.statusCode(), p);
+            assertFalse(r.body().contains("BlueMap") || r.body().contains("every address"), "the reason is for admins only: " + r.body());
+        }
+        assertEquals(503, postHandoff("token=" + token(MUM), ORIGIN).statusCode(), "no new sign-ins either");
+        assertEquals(before, upstreamSaw.size(), "BlueMap is never asked while the map is closed");
+        server.close("a second reason");
+        assertEquals("BlueMap's web server listens on every address", server.closedBecause(), "the first reason stays");
     }
 
     @Test
