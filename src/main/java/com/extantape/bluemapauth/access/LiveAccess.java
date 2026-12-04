@@ -41,6 +41,7 @@ public final class LiveAccess implements Access {
     private final String worldPermission;
     private final WithoutPosse withoutPosse;
     private final Path pluginsFolder;
+    private final boolean posseInstalled, multiverseInstalled;
     private final Logger log;
     private final LongSupplier clock;
     private volatile Map<String, String> mapWorlds = Map.of();
@@ -53,6 +54,9 @@ public final class LiveAccess implements Access {
         this.worldPermission = worldPermission;
         this.withoutPosse = withoutPosse == null ? WithoutPosse.UNSET : withoutPosse;
         this.pluginsFolder = pluginsFolder;
+        // Read once per start or reload: a jar only changes with a restart.
+        this.posseInstalled = Installed.inFolder(pluginsFolder, "Posse");
+        this.multiverseInstalled = Installed.inFolder(pluginsFolder, "Multiverse-Core");
         this.log = log;
         this.clock = clockMillis;
     }
@@ -119,7 +123,7 @@ public final class LiveAccess implements Access {
     /** What Posse lets the map do right now. Safe from any thread. */
     public PosseState posseState() {
         Plugin p = Bukkit.getPluginManager().getPlugin("Posse");
-        if (p == null) return PosseState.of(false, folderThere("Posse"), false, false, true, false);
+        if (p == null) return PosseState.of(false, posseInstalled || folderThere("Posse"), false, false, true, false);
         if (!p.isEnabled()) return PosseState.NOT_RUNNING;
         boolean newEnough;
         try {
@@ -135,7 +139,7 @@ public final class LiveAccess implements Access {
 
     /** Who decides the map right now. Safe from any thread. */
     public Mode mode() {
-        boolean multiverse = Bukkit.getPluginManager().getPlugin("Multiverse-Core") != null || folderThere("Multiverse-Core");
+        boolean multiverse = Bukkit.getPluginManager().getPlugin("Multiverse-Core") != null || multiverseInstalled || folderThere("Multiverse-Core");
         return new Mode(posseState(), withoutPosse, multiverse);
     }
 
@@ -198,6 +202,8 @@ public final class LiveAccess implements Access {
     public Set<UUID> visible(UUID viewer, Set<UUID> players) {
         Mode mode = mode();
         if (mode.posse() == PosseState.ABSENT) return WorldRule.withoutPosse(mode, viewer, players);
+        // Asked again here, so a Posse that pauses or stops shows nobody but the viewer at once, not when the copy goes stale.
+        if (!mode.circlesAnswer()) return players.contains(viewer) ? Set.of(viewer) : Set.of();
         Snapshot<Player> s = snapshot;
         long now = clock.getAsLong();
         if (s == null) s = Snapshot.nobody(now);

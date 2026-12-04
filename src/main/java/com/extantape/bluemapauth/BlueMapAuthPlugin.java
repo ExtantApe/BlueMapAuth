@@ -151,6 +151,9 @@ public final class BlueMapAuthPlugin extends JavaPlugin {
                     to.sendMessage(Component.text("Without Posse: " + without.describe(), without.chosen() ? NamedTextColor.WHITE : NamedTextColor.RED));
                     if (without.worlds() == WithoutPosse.Worlds.AUTO)
                         to.sendMessage(Component.text("Multiverse-Core: " + (asked.mode().multiverse() ? "installed, so maps follow world-permission." : "not installed, so every world's map is listed."), NamedTextColor.WHITE));
+                    if (asked.mode().openToEveryone())
+                        to.sendMessage(Component.text("Every viewer sees " + (asked.mode().everyoneVisible() ? "every player on the map" : "every world's map")
+                                + ". That suits a server of adults. On a server with kids, set without-posse.players: self and without-posse.worlds: permission, or install Posse and use circles.", NamedTextColor.YELLOW));
                 }
                 if (live != null && posse == PosseState.READY && !live.snapshotFresh())
                     to.sendMessage(Component.text("The player list hasn't been updated for over 5 seconds, so each viewer sees only themselves until it is.", NamedTextColor.RED));

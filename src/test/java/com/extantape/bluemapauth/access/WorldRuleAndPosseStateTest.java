@@ -156,4 +156,21 @@ class WorldRuleAndPosseStateTest {
         assertTrue(PosseState.READY.mapsAllowed());
         assertTrue(PosseState.TOO_OLD.line().contains("0.13.0"));
     }
+
+    @Test
+    void onlyAReadyPosseLetsCirclesDecideWhoIsShown() {
+        for (PosseState st : PosseState.values())
+            assertEquals(st == PosseState.READY, new Mode(st, SELF_AUTO, false).circlesAnswer(), st.name());
+    }
+
+    @Test
+    void statusWarnsWhenTheChoiceShowsEveryoneOrEveryWorld() {
+        assertTrue(without(SELF_AUTO, false).openToEveryone(), "auto without Multiverse lists every map");
+        assertFalse(without(SELF_AUTO, true).openToEveryone());
+        assertFalse(without(new WithoutPosse(WithoutPosse.Players.SELF, WithoutPosse.Worlds.PERMISSION), false).openToEveryone());
+        assertTrue(without(new WithoutPosse(WithoutPosse.Players.EVERYONE, WithoutPosse.Worlds.PERMISSION), true).openToEveryone());
+        assertTrue(without(new WithoutPosse(WithoutPosse.Players.SELF, WithoutPosse.Worlds.EVERYONE), true).openToEveryone());
+        assertFalse(without(WithoutPosse.UNSET, false).openToEveryone(), "unset shows nothing");
+        assertFalse(new Mode(PosseState.READY, new WithoutPosse(WithoutPosse.Players.EVERYONE, WithoutPosse.Worlds.EVERYONE), false).openToEveryone(), "Posse decides");
+    }
 }

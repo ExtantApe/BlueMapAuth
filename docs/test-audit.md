@@ -19,6 +19,11 @@ The owner's direction of 2026-12-04: obey Posse when it's installed, follow `wit
 | With Posse installed, `without-posse` is ignored; a Posse that's too old, paused, stopped, installed but not loaded, or erroring means no maps whatever `without-posse` says | unit `withPosseWithoutPosseSettingsAreIgnored`, `anInstalledPosseThatCantAnswerMeansNoMapsWhateverWithoutPosseSays`, `posseStatesInOrder`, `unknownPermissionsOrAFailureMeanNoMap`; bot old Posse mode, section 7 (paused) |
 | Every plugin looked up is declared optional and loads first, so Posse is never missed | unit `OptionalPluginsTest`; bot normal run (Posse's jar sorts after BlueMapAuth's) and old Posse run (sorts before), each checking Posse is enabled first |
 
+| A Posse installed but not loaded (jar only, after a failed first start) counts as installed, so no maps | unit `InstalledTest` (four tests) |
+| If this machine's addresses can't be listed, the loopback check fails and the map isn't served | unit `BlueMapBindTest.addressesThatCantBeListedStopTheMap` |
+| Only a ready Posse lets circles decide who's shown; any other state shows only the viewer, checked per request | unit `onlyAReadyPosseLetsCirclesDecideWhoIsShown`; bot section 7 (paused) |
+| Status says when a without-posse choice shows every player or every world's map, and what a server with kids should use | unit `statusWarnsWhenTheChoiceShowsEveryoneOrEveryWorld`; bot no-Posse mode (status after auto without Multiverse-Core) |
+
 Gaps skipped: the real Multiverse-Core jar isn't in the bot run; Multiverse-Core is stood in for by its plugins folder, which the code counts as installed, and the loaded case is the same check through `getPlugin`. Posse installed but failing to load is unit-tested (`posseStatesInOrder`), not run on a server.
 
 ## 2026-12-04: the web map behind circles (0.4.0, K907)

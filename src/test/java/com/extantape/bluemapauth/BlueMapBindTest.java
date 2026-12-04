@@ -98,4 +98,13 @@ class BlueMapBindTest {
             assertTrue(BlueMapBind.answers(InetAddress.getLoopbackAddress(), s.getLocalPort()));
         }
     }
+
+    @Test
+    void addressesThatCantBeListedStopTheMap() throws Exception {
+        List<String> p = BlueMapBind.check(conf("ip: \"127.0.0.1\"\n"), 8100, null, (a, port) -> false);
+        assertEquals(1, p.size(), p.toString());
+        assertTrue(p.getFirst().startsWith("Couldn't list this machine's network addresses"));
+        assertEquals(1, BlueMapBind.check(null, 8100, null, (a, port) -> false).size(), "even with BlueMap not installed");
+        assertEquals(List.of(), BlueMapBind.check(null, 8100, List.of(), (a, port) -> true), "an empty list is a machine with loopback only");
+    }
 }

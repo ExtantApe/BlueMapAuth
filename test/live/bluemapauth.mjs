@@ -372,6 +372,7 @@ async function withoutPosse(fresh, blueMaps) {
   check('and the away kid sees no one, not even the adult in the same world', Array.isArray(seen) && seen.length === 0, JSON.stringify(seen))
   said = await status()
   check('/bluemapauth status says Multiverse-Core isn\'t installed and what that means', /Multiverse-Core: not installed, so every world's map is listed/.test(said))
+  check('and says what a server with kids should use instead, without refusing', /On a server with kids, set without-posse\.players: self and without-posse\.worlds: permission, or install Posse/.test(said))
 
   // Multiverse-Core installed (its plugins folder, so it counts even if it didn't load): auto follows world-permission.
   const mv = path.join(dir, 'plugins/Multiverse-Core')
@@ -426,6 +427,7 @@ try {
   }
   if (WITH_POSSE) {
     const order = n => log.findIndex(l => new RegExp('Enabling ' + n + ' v').test(l))
+    check('Paper reports no load-order loop', !log.some(l => /circular|cyclic|dependency cycle/i.test(l)), log.find(l => /circular|cyclic|dependency cycle/i.test(l)) ?? '')
     check(`Posse (as ${POSSE_FILE}) is enabled before BlueMapAuth, whichever way the jars sort`, order('Posse') >= 0 && order('Posse') < order('BlueMapAuth'), order('Posse') + ' < ' + order('BlueMapAuth'))
   }
   await stop()

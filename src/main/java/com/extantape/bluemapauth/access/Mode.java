@@ -26,6 +26,20 @@ public record Mode(PosseState posse, WithoutPosse without, boolean multiverse) {
         return posse != PosseState.ABSENT;
     }
 
+    /**
+     * Without Posse, whether the admin's choice shows every player or every world's map to every viewer, so status
+     * says what that means for kids. Never a refusal: the owner wants it settable (D469, 2026-12-04).
+     */
+    public boolean openToEveryone() {
+        if (posse != PosseState.ABSENT || !without.chosen()) return false;
+        return everyoneVisible() || without.worlds() == WithoutPosse.Worlds.EVERYONE || (without.worlds() == WithoutPosse.Worlds.AUTO && !multiverse);
+    }
+
+    /** Whether Posse's circles decide who's shown right now. Anything else means the viewer sees only themselves. */
+    public boolean circlesAnswer() {
+        return posse == PosseState.READY;
+    }
+
     /** Whether every player on a map is shown, which only an admin's without-posse choice can turn on. */
     public boolean everyoneVisible() {
         return posse == PosseState.ABSENT && without.chosen() && without.players() == WithoutPosse.Players.EVERYONE;

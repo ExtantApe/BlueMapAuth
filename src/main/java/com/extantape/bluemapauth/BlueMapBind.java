@@ -41,7 +41,7 @@ public final class BlueMapBind {
      *
      * @param conf      BlueMap's webserver.conf, or null when BlueMap isn't installed
      * @param urlPort   the port in {@code bluemap-url}
-     * @param elsewhere this machine's addresses other than loopback
+     * @param elsewhere this machine's addresses other than loopback, or null if they couldn't be listed
      * @param answers   whether something answers at an address and port
      */
     public static List<String> check(Path conf, int urlPort, List<InetAddress> elsewhere, BiPredicate<InetAddress, Integer> answers) {
@@ -74,6 +74,11 @@ public final class BlueMapBind {
                             + "then /bluemapauth reload. The map isn't served until then.");
                 }
             }
+        }
+        if (elsewhere == null) {
+            problems.add("Couldn't list this machine's network addresses, so BlueMapAuth can't check that BlueMap answers on this machine only. "
+                    + "The map isn't served until it can. Try /bluemapauth reload.");
+            return List.copyOf(problems);
         }
         // Tried together, so many addresses still take about one timeout in all.
         for (int p : ports) {
@@ -125,7 +130,7 @@ public final class BlueMapBind {
         return out.toString();
     }
 
-    /** This machine's addresses other than loopback, on interfaces that are up. Empty if they can't be listed. */
+    /** This machine's addresses other than loopback, on interfaces that are up. Null if they can't be listed (finding 4). */
     public static List<InetAddress> localAddresses() {
         List<InetAddress> out = new ArrayList<>();
         try {
@@ -134,7 +139,7 @@ public final class BlueMapBind {
                 for (InetAddress a : Collections.list(n.getInetAddresses())) if (!a.isLoopbackAddress()) out.add(a);
             }
         } catch (IOException | RuntimeException e) {
-            return List.of();
+            return null;
         }
         return out;
     }

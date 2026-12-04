@@ -6,7 +6,7 @@ BlueMapAuth for Paper: BlueMap's web map behind a sign-in, showing each player o
 
 ## What it does
 
-- Serves BlueMap's web map at its own address, such as `map.example.org`, and nothing of it to anyone who isn't signed in. BlueMap's own web server stays on 127.0.0.1, so BlueMapAuth is the only way in. BlueMapAuth checks that at start, on reload and every 30 seconds, and stops serving the map if BlueMap listens anywhere else or answers on another of this machine's addresses.
+- Serves BlueMap's web map at its own address, such as `map.example.org`, and nothing of it to anyone who isn't signed in. BlueMap's own web server stays on 127.0.0.1, so BlueMapAuth is the only way in. BlueMapAuth checks that at start, on reload and every 30 seconds, and stops serving the map if BlueMap listens anywhere else, answers on another of this machine's addresses, or the machine's addresses can't be listed.
 - Signs a browser in with a one-time link from WelcomeWagon's invite page ("Open the map"). The link works once, for a minute. The map then has its own cookie for its own address only, and it ends within 30 seconds of the WelcomeWagon session ending.
 - With Posse, lists a world's map only when the viewer has the world's permission (`multiverse.access.<world>` by default) and Posse's home worlds let them be in it. Without Posse, `without-posse.worlds` decides. Any other map answers 404, the same as one that doesn't exist.
 - Passes on only an exact list of paths, case-sensitive, and refuses any percent-encoding or `.`/`..` segment, so nothing reaches BlueMap in a form it would read differently. Live markers and the live event stream aren't passed on.
@@ -30,7 +30,8 @@ Each loads before BlueMapAuth when it's there, so it's never missed.
 - **WelcomeWagon** (0.4 or newer): the sign-in. Without it nobody can sign in, and open map sessions end within 30 seconds.
 - **BlueMap**: the maps. Without it there are none.
 - **LuckPerms**: permissions for someone who isn't in game. Without it, a viewer who isn't in game gets no maps that need a permission, and sees only themselves.
-- **Posse** (0.13.0 or newer): circles and home worlds. When it's installed, it always decides. If it's installed but too old, paused, stopped or unable to answer, nobody gets a map. If it isn't installed at all, `without-posse` decides.
+- **Posse** (0.13.0 or newer): circles and home worlds. When it's installed, it always decides. If it's installed but too old, paused, stopped or unable to answer, nobody gets a map. Installed means it's loaded, its `plugins/Posse` folder is there, or a jar in `plugins` is named or declares Posse, so a first install that failed to start still keeps the map shut. If it isn't installed at all, `without-posse` decides.
+- Posse's circles come from permissions (`posse.circle.<name>`), so a broad LuckPerms wildcard such as `*` puts whoever holds it in every circle, and they see every player in any circle on the map. Give wildcards only to people you'd trust with that.
 - **Multiverse-Core**: only used without Posse, with `without-posse.worlds: auto`. When it's installed, maps follow `world-permission`. When it isn't, every world's map is listed.
 
 ## Without Posse
@@ -40,7 +41,13 @@ In `config.yml`, `without-posse` has two keys. Both ship empty, and while either
 - `players`: `self`, each viewer sees only themselves; or `everyone`, every player BlueMap shows on that map.
 - `worlds`: `auto`, follow `world-permission` while Multiverse-Core is installed and list every map while it isn't; `permission`, always follow `world-permission`; or `everyone`, list every map.
 
-`players: self` with `worlds: auto` is the safest choice that still shows a map. A server with no Multiverse and only adults might pick `everyone` for both. Run `/bluemapauth reload` after changing them.
+What each choice does:
+
+- `players: self` with `worlds: permission` shows each viewer only themselves, on the maps of worlds they have `world-permission` for. **Servers with kids should use this, or install Posse and use circles.**
+- `worlds: auto` follows `world-permission` on a server with Multiverse-Core. On a server without it, every viewer gets every world's map.
+- `players: everyone` or `worlds: everyone` show every viewer every player or every world's map. That suits a server of adults, such as one with no Multiverse and no kids.
+
+BlueMapAuth doesn't refuse any of these. `/bluemapauth status` says what the choice shows, and when it shows every player or every world's map, it says what a server with kids should use instead. Run `/bluemapauth reload` after changing them.
 
 ## Bot test
 
