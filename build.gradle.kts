@@ -18,7 +18,7 @@ repositories {
 // Built against the oldest supported Paper, so nothing newer than 26.1 sneaks in.
 val paperApi = "io.papermc.paper:paper-api:26.1.2.build.74-stable"
 val blueMapApi = "de.bluecolored:bluemap-api:2.7.8"
-val luckPermsApi = "net.luckperms:api:5.4"
+val luckPermsApi = "net.luckperms:api:5.5"
 
 dependencies {
     // All optional at run time: each is used only when its plugin is installed, and BlueMapAuth fails closed without it.
@@ -27,7 +27,7 @@ dependencies {
     compileOnly(luckPermsApi)
 
     testImplementation(paperApi)
-    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
