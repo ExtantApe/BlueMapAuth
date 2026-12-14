@@ -302,12 +302,12 @@ public final class MapServer {
         HttpResponse<InputStream> r = upstream.send(b.build(), HttpResponse.BodyHandlers.ofInputStream());
         try (InputStream body = r.body()) {
             int status = r.statusCode();
-            if (status != 200 && status != 304 && status != 404) { plain(x, 502, ""); return; }
+            if (status != 200 && status != 204 && status != 304 && status != 404) { plain(x, 502, ""); return; }
             Headers out = x.getResponseHeaders();
             r.headers().map().forEach((k, vs) -> { if (PASS_BACK.contains(k.toLowerCase(Locale.ROOT)) && !vs.isEmpty()) out.set(k, vs.getFirst()); });
             securityHeaders(out, APP_CSP);
             out.set("Cache-Control", cache);
-            if (head || status == 304) { x.sendResponseHeaders(status, -1); return; }
+            if (head || status == 304 || status == 204) { x.sendResponseHeaders(status, -1); return; }
             long len = r.headers().firstValueAsLong("Content-Length").orElse(0);
             x.sendResponseHeaders(status, len > 0 ? len : 0);
             try (OutputStream o = x.getResponseBody()) { body.transferTo(o); }
