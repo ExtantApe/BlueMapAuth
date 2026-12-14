@@ -89,6 +89,7 @@ class MapServerTest {
                 case "/", "/index.html" -> "<!doctype html><title>BlueMap</title>";
                 default -> null;
             };
+            if (p.equals("/maps/family_map/tiles/0/x1/z1.prbm")) { x.sendResponseHeaders(204, -1); x.close(); return; }
             if (body == null) { x.sendResponseHeaders(404, -1); x.close(); return; }
             byte[] b = body.getBytes(StandardCharsets.UTF_8);
             x.getResponseHeaders().set("Content-Type", p.endsWith(".json") ? "application/json" : "text/html");
@@ -196,6 +197,14 @@ class MapServerTest {
             }
         }
         assertTrue(upstreamSaw.isEmpty());
+    }
+
+    @Test
+    void aTileBlueMapHasNotDrawnYetIsPassedOnAsNoContentNotAnError() throws Exception {
+        String kid = signIn(KID);
+        var r = get("/maps/family_map/tiles/0/x1/z1.prbm", kid);
+        assertEquals(204, r.statusCode());
+        assertEquals("", r.body());
     }
 
     @Test
