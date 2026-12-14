@@ -13,6 +13,26 @@ BlueMapAuth for Paper: BlueMap's web map behind a sign-in, showing each player o
 - Shows only the players the viewer may see, and never a player BlueMap marks as being in another world. A player's head picture is there only for players the viewer may see. With Posse, that's players who share a Posse circle with the viewer, in game or away. The same world doesn't count, and neither does `posse.bypass`. Who shares a circle is read once a second, and a copy more than 5 seconds old shows nobody but the viewer. Without Posse, `without-posse.players` decides.
 - Fails closed. An installed Posse that's older than 0.13.0, paused or not running means no maps. With no circles set up, each viewer sees only themselves. Without Posse, nothing is shown until you choose. See Optional plugins below for the rest.
 
+## Works with
+
+**Requires**
+
+Requires nothing else.
+
+**Works with**
+
+None of these are needed for BlueMapAuth to work.
+
+- **BlueMap**: the maps themselves.
+- **WelcomeWagon**: sign-in.
+- **LuckPerms**: permissions for someone who isn't in game.
+- **Posse**: circles and home worlds decide who sees which maps and players.
+- **Multiverse-Core**: decides which worlds to list when there's no Posse.
+
+**Required by**
+
+Nothing requires it.
+
 ## Install or build
 
 Needs Paper 26.1 or newer and Java 25. Everything else is optional; see below.
