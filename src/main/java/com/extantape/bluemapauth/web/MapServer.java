@@ -41,7 +41,7 @@ import java.util.zip.GZIPInputStream;
  * the same as one that doesn't exist.
  */
 public final class MapServer {
-    public static final String COOKIE = "bluemapauth";
+    public static final String COOKIE = "__Host-bluemapauth";
     static final Duration MIN_ANSWER = Duration.ofMillis(400);
     static final int MAX_JSON = 4 * 1024 * 1024;
     private static final int MAX_BODY = 256;
@@ -155,6 +155,8 @@ public final class MapServer {
             if (closed != null) { plain(x, 503, "The map is closed for now."); return; }
             String path = x.getRequestURI().getRawPath();
             String method = x.getRequestMethod();
+            // BlueMap 5.29 revalidates tiles, settings and markers without a query string.
+            if (x.getRequestURI().toString().indexOf('?') >= 0) { plain(x, 400, "Bad request."); return; }
             if (path != null && path.equals("/handoff")) {
                 if (method.equals("GET")) page(x, 200, Pages.handoff(settings.signInUrl()));
                 else if (method.equals("POST")) handoff(x);
@@ -289,8 +291,7 @@ public final class MapServer {
     }
 
     private void pass(HttpExchange x, String path, String cache) throws IOException, InterruptedException {
-        String q = x.getRequestURI().getRawQuery();
-        HttpRequest.Builder b = toBlueMap(q == null ? path : path + "?" + q);
+        HttpRequest.Builder b = toBlueMap(path);
         Headers in = x.getRequestHeaders();
         for (String name : List.of("Accept", "Accept-Encoding", "If-None-Match", "If-Modified-Since")) {
             String val = in.getFirst(name);

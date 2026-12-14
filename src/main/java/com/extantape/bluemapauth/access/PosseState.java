@@ -11,7 +11,7 @@ public enum PosseState {
             + "If you removed Posse on purpose, delete the plugins/Posse folder too, then run /bluemapauth reload."),
     TOO_OLD("too old for the map (it needs 0.13.0 or newer), so no maps are listed and each viewer sees only themselves. Update Posse."),
     PAUSED("paused, so no maps are listed and each viewer sees only themselves. See /posse status."),
-    NO_CIRCLES("found, with no circles set up, so each viewer sees only themselves. Maps still follow world access and home worlds."),
+    NO_CIRCLES("found, with no circles set up, so each viewer sees only themselves. Maps follow world access. Posse allows every world when circles or home worlds are off."),
     READY("found, with circles set up. Viewers see only players who share a circle with them.");
 
     private final String line;

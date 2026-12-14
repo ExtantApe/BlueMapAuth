@@ -177,12 +177,34 @@ class MapServerTest {
     // --- the hand-off (D43) ---
 
     @Test
+    void blueMapRequestsWithoutAQueryPass() throws Exception {
+        String kid = signIn(KID);
+        for (String path : List.of("/settings.json", "/maps/family_map/tiles/0/x0/z0.prbm",
+                "/maps/family_map/live/markers.json")) {
+            assertEquals(200, get(path, kid).statusCode(), path);
+        }
+    }
+
+    @Test
+    void queryStringsAreRefusedBeforeBlueMapIsAsked() throws Exception {
+        String kid = signIn(KID);
+        for (String path : List.of("/settings.json", "/maps/family_map/tiles/0/x0/z0.prbm",
+                "/maps/family_map/live/markers.json", "/assets/app.js")) {
+            for (String query : List.of("v=%2e%2e", "v=%2f", "v=%00", "v=%0d%0a", "v=..",
+                    "v=" + "1".repeat(2048), "v=1&v=2", "unexpected=1")) {
+                assertEquals(400, get(path + "?" + query, kid).statusCode(), path + " query length " + query.length() + " starts " + query.substring(0, Math.min(6, query.length())).replaceAll("[^a-z0-9=]", "_"));
+            }
+        }
+        assertTrue(upstreamSaw.isEmpty());
+    }
+
+    @Test
     void aHandOffSetsAHostOnlyStrictCookieOnce() throws Exception {
         String t = token(KID);
         var r = postHandoff("token=" + t, ORIGIN);
         assertEquals(204, r.statusCode());
         String set = r.headers().firstValue("set-cookie").orElseThrow();
-        assertTrue(set.startsWith(MapServer.COOKIE + "="));
+        assertTrue(set.startsWith("__Host-bluemapauth="));
         assertTrue(set.contains("HttpOnly") && set.contains("Secure") && set.contains("SameSite=Strict") && set.contains("Path=/"), set);
         assertFalse(set.toLowerCase().contains("domain="), "host-only: never a cookie for the whole domain");
         assertFalse(set.toLowerCase().contains("max-age") || set.toLowerCase().contains("expires"), "gone when the browser closes");

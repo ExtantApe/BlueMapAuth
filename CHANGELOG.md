@@ -2,6 +2,13 @@
 
 Changes before 0.4.0 are in `docs/decisions.md`, `docs/test-audit.md` and the git history.
 
+## Unreleased
+
+- Reject query strings on map requests with HTTP 400. BlueMap's web app loads tiles, settings and markers without them.
+- Use a `__Host-` session cookie with `Secure`, `Path=/` and no `Domain` attribute.
+- The Posse status now says that maps follow world access when circles are off. Posse allows every world when circles or home worlds are off.
+- Tested: 86 unit tests pass, including new cases for refused query strings and the cookie form. **Not tested:** a bot run with these changes, a real BlueMap 5.30 web app loading with no query strings, and anything behind Caddy. Run those before the map opens.
+
 ## 0.4.0
 
 - **Read this before upgrading.** If Posse is installed, it must be 0.13.0 or newer and running, or nobody gets a map, operators included. If Posse isn't installed, nobody gets a map until you set `without-posse` in `config.yml`. `/bluemapauth status` says which applies and what to do.
