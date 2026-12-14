@@ -31,6 +31,10 @@
 // paper-plugin.yml loads it first either way.
 //   MK_TEST_PROXY=1     put a throwaway Caddy on 127.0.0.1 in front of the map, running the staged map site block
 //                       (MK_TEST_CADDY_DRAFT, default ~/Minecraft/_tools/caddy/map-site.caddy.draft) over plain http
+//   MK_TEST_CHROME      a Chrome or Chromium to also open BlueMap's own web app in, headless, as a signed-in viewer, to
+//                       check the real app loads a map with query strings refused. Its profile lives in MK_TEST_RUN
+//                       and is deleted; screenshots are left there (bluemapauth-chrome.png, -near.png, and -direct.png
+//                       from BlueMap's own server for comparison), like the server log.
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
@@ -46,6 +50,7 @@ const NO_POSSE = process.env.MK_TEST_NO_POSSE === '1'
 const WITH_POSSE = !MISSING && !NO_POSSE
 const PROXY = process.env.MK_TEST_PROXY === '1'
 const DRAFT = process.env.MK_TEST_CADDY_DRAFT ?? path.join(os.homedir(), 'Minecraft/_tools/caddy/map-site.caddy.draft')
+const CHROME = process.env.MK_TEST_CHROME
 const JARS = must('MK_TEST_JARS'), EULA = must('MK_TEST_EULA'), POSSE = must('MK_TEST_POSSE'), WELCOMEWAGON = must('MK_TEST_WELCOMEWAGON')
 const RUN = path.resolve(must('MK_TEST_RUN'))
 if (![os.tmpdir(), '/tmp', '/private/tmp', '/var/folders'].map(p => path.resolve(p)).some(t => RUN.startsWith(t + path.sep)))
@@ -64,6 +69,7 @@ const PORT = Number(process.env.MK_TEST_PORT ?? 25618), LK_WEB = 25692, MAP_WEB 
 // Browsers reach the map through Caddy in proxy mode, straight otherwise.
 const MAP_PORT = PROXY ? CADDY : MAP_WEB
 const PLAY = 'https://play.example.test', MAP = 'https://map.example.test'
+const COOKIE_NAME = '__Host-bluemapauth'
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const jar = re => { const f = readdirSync(JARS).find(n => re.test(n)); if (!f) throw new Error('No jar matching ' + re); return path.join(JARS, f) }
 
@@ -82,6 +88,9 @@ function offlineUuid(name) {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`
 }
 const KID = offlineUuid('Kid'), MUM = offlineUuid('Mum'), ADULT = offlineUuid('Adult'), GUEST = offlineUuid('Guest')
+// WelcomeWagon 0.7.0 (K1165) ends the browser session of a player in game without welcomewagon.signin (default: op),
+// so everyone gets it, as players on a real server with browser sign-in do.
+const SIGNIN = [KID, MUM, ADULT, GUEST].map(u => [u, 'welcomewagon.signin'])
 
 // --- the server ---
 
@@ -299,7 +308,7 @@ async function missingPieces() {
 
 /** With Posse 0.12.0, which has no mayBeIn (MK_TEST_OLD_POSSE). Nobody gets a map, and the status says why. */
 async function oldPosse() {
-  const perms = [[ADULT, 'mktest.world.world'], [ADULT, 'mktest.world.world_the_end'], [ADULT, 'posse.circle.grownups'], [MUM, 'posse.circle.grownups']]
+  const perms = [[ADULT, 'mktest.world.world'], [ADULT, 'mktest.world.world_the_end'], [ADULT, 'posse.circle.grownups'], [MUM, 'posse.circle.grownups'], ...SIGNIN]
   for (const [u, node] of perms) { send(`lp user ${u} permission set ${node} true`); await sleep(250) }
   await sleep(2000)
   await bot('Adult'); await bot('Mum')
@@ -343,7 +352,7 @@ async function withoutPosse(fresh, blueMaps) {
     fresh.said.split('\n').filter(l => /Not serving|It's off/.test(l)).join(' | ').replace(/^.*?INFO\]: /, ''))
   check('and how to choose who sees what without Posse', /Posse: not installed/.test(fresh.said) && /Without Posse: not set, so no maps are listed\. To open the map without Posse, set without-posse\.players \(self or everyone\) and without-posse\.worlds/.test(fresh.said))
 
-  const perms = [[KID, 'mktest.world.world'], [MUM, 'mktest.world.world'], [GUEST, 'mktest.world.world'], [ADULT, 'mktest.world.world'], [ADULT, 'mktest.world.world_the_end']]
+  const perms = [[KID, 'mktest.world.world'], [MUM, 'mktest.world.world'], [GUEST, 'mktest.world.world'], [ADULT, 'mktest.world.world'], [ADULT, 'mktest.world.world_the_end'], ...SIGNIN]
   for (const [u, node] of perms) { send(`lp user ${u} permission set ${node} true`); await sleep(250) }
   await sleep(2000)
   await bot('Mum'); await bot('Adult'); await bot('Guest')
@@ -410,6 +419,102 @@ async function withoutPosse(fresh, blueMaps) {
   check('and the map isn\'t served', await new Browser(MAP_PORT).req('/').then(r => r.status, () => 'no answer') !== 401)
 }
 
+/**
+ * BlueMap's own web app as a signed-in browser loads it (K1300): its page, the files the page names, its language list
+ * and a map's settings and textures, none with a query string, since BlueMapAuth refuses any. The live event stream is
+ * refused, and BlueMap answers that by polling players.json. With MK_TEST_CHROME, the real app in a headless Chrome too.
+ */
+async function webApp(viewer, map) {
+  const page = await viewer.map.req('/')
+  // The files BlueMap's page loads from this site: every quoted ./assets/ name.
+  const files = page.body.split('"').filter(s => s.startsWith('./assets/')).map(s => s.slice(1))
+  check('a signed-in browser gets BlueMap\'s own page' + (PROXY ? ' through Caddy' : ''), page.status === 200 && /<title>BlueMap<\/title>/.test(page.body), String(page.status))
+  const missing = []
+  for (const p of [...files, '/lang/settings.conf', `/maps/${map}/settings.json`, `/maps/${map}/textures.json`]) {
+    const r = await viewer.map.req(p)
+    if (r.status !== 200) missing.push(p + ' ' + r.status)
+  }
+  check(`and every file the page names (${files.length}), its language list and the map's settings and textures, with no query string`, files.length >= 2 && missing.length === 0, missing.join(', '))
+  const asked = await viewer.map.req('/settings.json?' + Date.now())
+  check('a query string is still refused for a signed-in viewer', asked.status === 400, String(asked.status))
+  const sse = await viewer.map.req(`/maps/${map}/live/sse`)
+  check('and the live event stream is refused, so BlueMap polls players.json instead', sse.status === 404, String(sse.status))
+  if (CHROME) await inChrome(viewer, map)
+}
+
+/** BlueMap's real web app in a headless Chrome, signed in with the viewer's cookie, every request to the map recorded. */
+let chromeProc = null
+async function inChrome(viewer, map) {
+  const profile = path.join(RUN, 'chrome-profile')
+  rmSync(profile, { recursive: true, force: true }); mkdirSync(profile)
+  chromeProc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run',
+    '--no-default-browser-check', '--disable-extensions', '--enable-unsafe-swiftshader', '--window-size=1280,800', 'about:blank'], { stdio: 'ignore' })
+  const gone = new Promise(r => chromeProc.on('exit', r))
+  let ws = null
+  try {
+    let port = null
+    for (let i = 0; i < 150 && !port; i++) { try { port = readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0] } catch {} ; if (!port) await sleep(100) }
+    if (!port) throw new Error('Chrome did not open its debugging port')
+    const target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page')
+    ws = new WebSocket(target.webSocketDebuggerUrl)
+    await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no })
+    let id = 0
+    const waiting = new Map(), events = []
+    ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id) } else events.push(m) }
+    const cdp = (method, params = {}) => new Promise(r => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })) })
+    await cdp('Network.enable'); await cdp('Runtime.enable'); await cdp('Page.enable')
+    const origin = `http://127.0.0.1:${MAP_PORT}`
+    const cookie = viewer.map.jar.get(COOKIE_NAME)
+    const set = await cdp('Network.setCookie', { name: COOKIE_NAME, value: cookie ?? '', url: origin + '/', path: '/', secure: true, httpOnly: true, sameSite: 'Strict' })
+    check('Chrome takes the __Host- cookie for the map on 127.0.0.1', !!cookie && set.result?.success !== false && !set.error, JSON.stringify(set.error ?? set.result))
+    await cdp('Page.navigate', { url: origin + '/' })
+    const state = 'JSON.stringify({ canvas: !!document.querySelector("canvas"), map: window.bluemap?.mapViewer?.map?.data?.id ?? null, loaded: !!window.bluemap?.mapViewer?.map?.isLoaded })'
+    let seen = {}
+    for (let i = 0; i < 60 && !seen.loaded; i++) {
+      await sleep(1000)
+      try { seen = JSON.parse((await cdp('Runtime.evaluate', { expression: state, returnByValue: true })).result?.result?.value ?? '{}') } catch {}
+    }
+    await sleep(8000) // a few seconds for tiles and two player polls
+    const shot = await cdp('Page.captureScreenshot', { format: 'png' })
+    if (shot.result?.data) writeFileSync(path.join(RUN, 'bluemapauth-chrome.png'), Buffer.from(shot.result.data, 'base64'))
+    // The made-up world is small, so a second picture from close up, where its few rendered tiles fill the view.
+    await cdp('Runtime.evaluate', { expression: 'if (window.bluemap) bluemap.mapViewer.controlsManager.distance = 80' })
+    await sleep(8000)
+    const near = await cdp('Page.captureScreenshot', { format: 'png' })
+    if (near.result?.data) writeFileSync(path.join(RUN, 'bluemapauth-chrome-near.png'), Buffer.from(near.result.data, 'base64'))
+    const gl = await cdp('Runtime.evaluate', { expression: '!!document.createElement("canvas").getContext("webgl2")', returnByValue: true })
+    console.log('NOTE  Chrome has WebGL 2: ' + gl.result?.result?.value)
+    const sent = events.filter(m => m.method === 'Network.requestWillBeSent').map(m => m.params.request.url).filter(u => u.startsWith(origin + '/'))
+    const answers = new Map(events.filter(m => m.method === 'Network.responseReceived' && m.params.response.url.startsWith(origin + '/'))
+      .map(m => [m.params.response.url.slice(origin.length), m.params.response.status]))
+    check('in Chrome, BlueMap\'s app loads a map through ' + (PROXY ? 'Caddy' : 'BlueMapAuth'), seen.canvas && !!seen.map && seen.loaded, JSON.stringify(seen))
+    const withQuery = sent.filter(u => u.includes('?'))
+    check(`and none of its ${sent.length} requests to the map has a query string`, sent.length > 0 && withQuery.length === 0, withQuery.slice(0, 5).join(', '))
+    const refused = [...answers].filter(([p, s]) => s === 400 || s === 401 || s >= 500)
+    check('and none is refused as a bad request, signed out or failed', refused.length === 0, refused.slice(0, 5).map(([p, s]) => p + ' ' + s).join(', '))
+    const tiles = [...answers].filter(([p]) => /\/tiles\//.test(p))
+    const shown = seen.map ?? map
+    const players = [...answers].filter(([p]) => p === `/maps/${shown}/live/players.json`)
+    console.log(`NOTE  Chrome: ${sent.length} requests to the map, ${tiles.filter(([, s]) => s === 200).length} of ${tiles.length} tiles answered 200, players.json polled ${events.filter(m => m.method === 'Network.requestWillBeSent' && m.params.request.url === origin + `/maps/${shown}/live/players.json`).length} times (last ${players.at(-1)?.[1]}), live/sse ${answers.get(`/maps/${shown}/live/sse`) ?? 'not asked'}`)
+    const errors = events.filter(m => m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error').map(m => m.params.args.map(a => a.value ?? a.description ?? '').join(' '))
+    if (errors.length) console.log('NOTE  Chrome console errors:\n  ' + errors.slice(0, 8).join('\n  '))
+    // For comparison only: BlueMap's own server (this machine only, no sign-in) in the same Chrome, from close up. If this
+    // picture is as empty as the one through BlueMapAuth, the empty terrain is the made-up world or headless Chrome.
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${BLUEMAP}/` })
+    for (let i = 0; i < 30; i++) { await sleep(1000); if ((await cdp('Runtime.evaluate', { expression: '!!window.bluemap?.mapViewer?.map?.isLoaded', returnByValue: true })).result?.result?.value) break }
+    await cdp('Runtime.evaluate', { expression: 'if (window.bluemap) bluemap.mapViewer.controlsManager.distance = 80' })
+    await sleep(8000)
+    const direct = await cdp('Page.captureScreenshot', { format: 'png' })
+    if (direct.result?.data) writeFileSync(path.join(RUN, 'bluemapauth-chrome-direct.png'), Buffer.from(direct.result.data, 'base64'))
+  } finally {
+    try { ws?.close() } catch {}
+    if (chromeProc.exitCode === null) chromeProc.kill()
+    await Promise.race([gone, sleep(10000)])
+    if (chromeProc.exitCode === null && chromeProc.signalCode === null) { chromeProc.kill('SIGKILL'); await gone }
+    rmSync(profile, { recursive: true, force: true })
+  }
+}
+
 /** Players listed on a map for a viewer's browser, after the once-a-second snapshot has caught up. */
 async function seenBy(browser, map) {
   await sleep(2500)
@@ -461,7 +566,7 @@ try {
   if (OLD_POSSE) { await oldPosse(); throw 'done' }
   const perms = [[KID, 'posse.circle.family'], [MUM, 'posse.circle.family'], [ADULT, 'posse.circle.grownups'],
     [KID, 'mktest.world.world'], [MUM, 'mktest.world.world'], [GUEST, 'mktest.world.world'],
-    [ADULT, 'mktest.world.world'], [ADULT, 'mktest.world.world_the_end'], [KID, 'mktest.world.world_the_end']]
+    [ADULT, 'mktest.world.world'], [ADULT, 'mktest.world.world_the_end'], [KID, 'mktest.world.world_the_end'], ...SIGNIN]
   for (const [u, node] of perms) { send(`lp user ${u} permission set ${node} true`); await sleep(250) }
   await sleep(2000)
 
@@ -502,6 +607,9 @@ try {
   }
   check('the kid has the End\'s permission but their home worlds leave it out, so its map isn\'t there at all (404)', endLeak.length === 0, endLeak.join(', '))
   check('while the adult gets it', (await adult.map.req(`/maps/${end}/settings.json`)).status === 200)
+
+  // --- 2b. BlueMap's real web app loads for a signed-in viewer, with query strings refused (K1300) ---
+  await webApp(adult, over)
 
   // K70 security review, 2026-11-24: encoded, dot and capitalised paths, the live event stream and markers, sent
   // exactly as written. BlueMap itself would decode and normalise these, so BlueMapAuth must refuse them first.
@@ -623,6 +731,8 @@ try {
 } finally {
   for (const n of Object.keys(bots)) bots[n].quit()
   if (caddy && caddy.exitCode === null) caddy.kill()
+  if (chromeProc && chromeProc.exitCode === null) chromeProc.kill('SIGKILL')
+  rmSync(path.join(RUN, 'chrome-profile'), { recursive: true, force: true })
   if (proc && proc.exitCode === null) await stop().catch(() => proc.kill('SIGKILL'))
   const problems = log.filter(l => /BlueMapAuth|bluemapauth/.test(l) && /WARN|ERROR|SEVERE|Exception/.test(l))
   if (problems.length) console.log('BlueMapAuth log lines worth a look:\n  ' + problems.slice(0, 10).join('\n  '))
