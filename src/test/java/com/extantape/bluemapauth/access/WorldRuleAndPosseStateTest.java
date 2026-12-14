@@ -155,6 +155,7 @@ class WorldRuleAndPosseStateTest {
         assertTrue(PosseState.NO_CIRCLES.mapsAllowed());
         assertTrue(PosseState.READY.mapsAllowed());
         assertTrue(PosseState.TOO_OLD.line().contains("0.13.0"));
+        assertTrue(PosseState.NO_CIRCLES.line().contains("Maps follow world access."));
     }
 
     @Test
