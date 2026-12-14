@@ -8,6 +8,7 @@ Changes before 0.4.0 are in `docs/decisions.md`, `docs/test-audit.md` and the gi
 - Use a `__Host-` session cookie with `Secure`, `Path=/` and no `Domain` attribute.
 - The Posse status now says that maps follow world access when circles are off. Posse allows every world when circles or home worlds are off.
 - Tested: 86 unit tests pass, including new cases for refused query strings and the cookie form. **Not tested:** a bot run with these changes, a real BlueMap 5.30 web app loading with no query strings, and anything behind Caddy. Run those before the map opens.
+- Bot test: everyone gets `welcomewagon.signin`, since WelcomeWagon 0.7.0 ends the session of a player in game without it; a new step loads BlueMap's own web app for a signed-in viewer over HTTP; and with `MK_TEST_CHROME` it also opens the real app in headless Chrome. Tested (K907, 2026-12-13, BlueMap 5.30, Posse 0.13.0, WelcomeWagon 0.7.0, behind the staged Caddy block): 49 of 50 pass on 26.3, 26.2 and 26.1.2. The one failure on each is the new Chrome check: BlueMap answers 204 for a tile it hasn't drawn and BlueMapAuth turns that into a 502, and Chrome fetches the web manifest without the cookie, so it gets a 401. The old-Posse run (9/9), the run with Posse and LuckPerms missing (8/8) and the without-Posse run (26/26) pass on 26.3. Chrome loads the app, a map and its player heads with no query strings, but terrain shows black in headless Chrome, through BlueMapAuth and straight from BlueMap alike. **Not tested:** terrain drawing in a real, non-headless browser, or over real https.
 
 ## 0.4.0
 
